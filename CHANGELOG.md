@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [6.16.1] - 2026-11-08
+
+### Fixed
+- **An agent no longer outlives its pane.** When the tmux server went away (a crash, `tmux kill-server`) or a
+  session was closed from tmux itself, only each pane's supervisor got `SIGHUP`, and bash runs a trap only once
+  the foreground command ends: the supervisor sat waiting for its agent, and the agent, which only read EOF,
+  kept running where nobody could see or stop it (agy ignores `SIGHUP`). The supervisor now waits with `wait`
+  and ends the agent at once (TERM to the pane's group, KILL after 5 s). Ctrl+C belongs to the agent while it
+  runs: an agent that quits on it leaves the supervisor's menu and the scrollback, instead of closing the pane.
+- **A reader stopped at Claude Code's plan approval, and prama typed over it.** "Would you like to proceed?" was
+  not recognised as a dialog, so the reader read as READY: queued tasks were typed into it, and coordinators
+  answered it with `send "1"`, which approves the plan and turns auto mode on, in the zone's checkout. The plan
+  approval is now a dialog (WAITING: nothing is typed, no agent can answer it, the operator is told after 2
+  minutes), and a Claude reader is launched without `ExitPlanMode`, so it cannot ask to leave plan mode. Its
+  role prompt says the deliverable is a bus report, and the coordinator's that a reader cannot write files.
+
 ## [6.16.0] - 2026-11-06
 
 ### Changed

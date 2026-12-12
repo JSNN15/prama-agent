@@ -419,7 +419,7 @@ encadena.
 | --- | --- |
 | `✦ executor` | implementa y prueba; informa con `prama-agent bus report` |
 | `❖ coordinator` | planifica, delega con `bus assign` y administra la flota |
-| `◉ reader` | revisor de solo lectura (plan mode) |
+| `◉ reader` | revisor de solo lectura: plan mode, del que no puede salir; responde con `bus report` |
 | `♺ daemon` | procesa una cola de tareas en bucle (`--loop 60 --task "…"`) |
 | `★ assistant` | trabaja para ti: le hablas tú y reporta a su coordinador (`--brief "…"`, ver [asistentes](#asistentes-agentes-que-trabajan-para-ti)) |
 
@@ -472,7 +472,11 @@ Garantías de diseño (detalle en [docs/ARCHITECTURE.md](ARCHITECTURE.md)):
 - Las claves de API nunca aparecen en la línea de comandos (`ps`); se aplican dentro del panel.
 - Objetivos tmux exactos: cerrar `prama-claude` nunca cierra `prama-claude-backend`.
 - Cerrar una sesión envía TERM, y luego KILL, al grupo de procesos de cada panel: un agente que ignora
-  `SIGHUP` no sobrevive.
+  `SIGHUP` no sobrevive. Cuando la terminal de un panel desaparece por otra vía (su sesión cerrada desde
+  tmux, o el servidor tmux caído), su supervisor termina al agente de la misma forma: ningún agente sigue
+  corriendo donde nadie lo ve ni lo puede detener.
+- Un lector no puede pedir salir del plan mode (Claude: sin `ExitPlanMode`), y la aprobación del plan
+  cuenta como diálogo: no se escribe nada encima y ningún agente puede responderla.
 - **Un agente nunca da más de lo que tiene.** No puede lanzar ni editar a otro agente con más permisos
   que los suyos, ni pasarle un flag de permisos al CLI que lanza.
 - **Política del servidor:** `PRAMA_ALLOW_YOLO=0` rechaza yolo en todas partes, `PRAMA_PROFILES` lista

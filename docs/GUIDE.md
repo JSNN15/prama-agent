@@ -410,7 +410,7 @@ picker). If you already use a custom Claude Code status line, prama chains it.
 | --- | --- |
 | `✦ executor` | implements and tests; reports with `prama-agent bus report` |
 | `❖ coordinator` | plans, delegates with `bus assign`, manages the fleet |
-| `◉ reader` | read-only reviewer (plan mode) |
+| `◉ reader` | read-only reviewer: plan mode, which it cannot leave; it answers with `bus report` |
 | `♺ daemon` | works through a task queue in a loop (`--loop 60 --task "…"`) |
 | `★ assistant` | works for you: you talk to it, it reports to its coordinator (`--brief "…"`, see [assistants](#assistants-agents-that-work-for-you)) |
 
@@ -462,7 +462,11 @@ Design guarantees (details in [docs/ARCHITECTURE.md](ARCHITECTURE.md)):
 - API keys never appear on a command line (`ps`); they are applied inside the agent's pane.
 - Exact tmux targets: stopping `prama-claude` never closes `prama-claude-backend`.
 - Stopping a session sends TERM, then KILL, to each pane's process group, so an agent that ignores
-  `SIGHUP` does not survive it.
+  `SIGHUP` does not survive it. When a pane's terminal goes away by other means (its session closed
+  from tmux, or the whole tmux server gone), its supervisor ends the agent the same way: no agent keeps
+  running where nobody can see or stop it.
+- A reader cannot ask to leave plan mode (Claude: without `ExitPlanMode`), and the plan approval
+  counts as a dialog: nothing is typed over it, and no agent can answer it.
 - **An agent never grants more than it has.** It cannot launch or edit another agent with more
   permissions than its own, nor pass a permission flag to the CLI it launches.
 - **Host policy:** `PRAMA_ALLOW_YOLO=0` refuses yolo everywhere, `PRAMA_PROFILES` lists the provider

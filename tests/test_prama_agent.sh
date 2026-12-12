@@ -273,6 +273,24 @@ wait_for 5 "$P capture-pane -p -t '=tp-hup:' | grep -q MOCK_AGENT"
 hpid=$(pgrep -f "$TMP_ROOT/bin/agy" | head -n 1)
 "$BIN" stop tp-hup >/dev/null 2>&1
 assert_true "An agent that ignores SIGHUP does not survive 'stop'" "[ -n '$hpid' ] && wait_for 7 '! kill -0 $hpid 2>/dev/null'"
+# The whole server going away (a crash, tmux kill-server) signals only each pane's leader, the
+# supervisor; the agent just reads EOF. The supervisor used to sit waiting for it, both orphaned.
+sockh="prama-test-hup-$$"
+mock_ctl tp-hup2 interactive; mock_ctl tp-hup2 nohup
+PRAMA_TMUX_SOCKET=$sockh "$BIN" agy alpha --bg --name tp-hup2 >/dev/null
+wait_for 5 "tmux -L $sockh capture-pane -p -t '=tp-hup2:' | grep -q MOCK_AGENT"
+rpid=$(tmux -L "$sockh" display-message -p -t '=tp-hup2:' '#{pane_pid}')
+hpid=$(pgrep -P "$rpid" | head -n 1)
+tmux -L "$sockh" kill-server
+assert_true "When the tmux server dies, an agent that ignores SIGHUP goes with it" "[ -n '$hpid' ] && wait_for 8 '! kill -0 $hpid 2>/dev/null'"
+assert_true "…and so does its supervisor" "[ -n '$rpid' ] && wait_for 3 '! kill -0 $rpid 2>/dev/null'"
+assert_true "…leaving no state behind" "[ ! -e '$STATE/bus/state/tp-hup2.env' ]"
+rm -rf "$STATE/bus/closed/tp-hup2"
+mock_ctl tp-int interactive; "$BIN" claude alpha --bg --name tp-int >/dev/null
+wait_for 5 "$P capture-pane -p -t '=tp-int:' | grep -q MOCK_AGENT"
+$P send-keys -t '=tp-int:' C-c
+assert_true "Ctrl+C belongs to the agent: its supervisor stays, with the scrollback" "wait_for 5 \"$P capture-pane -p -t '=tp-int:' -S -40 | grep -q PRAMA_STANDBY\""
+"$BIN" stop tp-int >/dev/null 2>&1
 
 section "Supervised session E2E"
 MOCK_SLEEP=2 "$BIN" claude alpha --bg --role coordinator --name tp-e2e --profile deepseek >/dev/null
@@ -1289,6 +1307,11 @@ assert_contains "…with its reason" "trust|" "$(bash -c 'source "'"$REPO_DIR"'/
 quoted=$'● The dialog said:\n  Do you want to proceed?\n  1. Yes\n  Esc to cancel · Tab to amend\n──────────\n❯ \n──────────\n  ⏸ manual mode on · ? for shortcuts'
 assert_eq "A dialog quoted in the conversation, with the input box below, is not one" "no" "$(is_dialog "$quoted")"
 assert_eq "A question with its options is one, even with no keys footer" "yes" "$(is_dialog $'Do you want to proceed?\n❯ 1. Yes\n  2. No')"
+# A reader in plan mode stopped there and read as READY: tasks were typed over it, and agents answered
+# it with send "1" (Enter there approves the plan and turns auto mode on). The plan line is not original.
+assert_eq "Claude's plan approval is one too (real screen; it has no keys footer)" "yes" "$(is_dialog "$(cat "$FX/claude-plan-approval.txt")")"
+assert_eq "…by its question, or by the hint under its third option" "yes yes" \
+  "$(is_dialog "$(grep -v 'shift+tab' "$FX/claude-plan-approval.txt")") $(is_dialog "$(grep -v 'proceed' "$FX/claude-plan-approval.txt")")"
 assert_eq "agy's footer (from Herdr's manifest; not checked against agy here)" "yes" "$(is_dialog $'Allow?\n↑↓ navigate · enter select · tab amend')"
 assert_eq "agy's lowercase working footer" "yes" "$(is_working $'──────── esc to cancel')"
 assert_eq "agy's Braille spinner" "yes" "$(is_working $'⠋ Planning the change')"
@@ -1325,6 +1348,19 @@ out=$("$BIN" claude alpha --ask --dry-run -- --permission-mode acceptEdits)
 assert_not_contains "…unless the operator chose one" "--permission-mode default" "$out"
 assert_not_contains "yolo and plan keep theirs" "--permission-mode default" "$("$BIN" claude alpha --yolo --dry-run) $("$BIN" claude alpha --plan --dry-run)"
 assert_not_contains "agy has no such mode" "--permission-mode" "$("$BIN" agy alpha --ask --dry-run)"
+assert_contains "A reader cannot ask to leave plan mode: nobody would answer, and Enter means yes" "--disallowedTools=ExitPlanMode" "$("$BIN" claude alpha --role reader --dry-run)"
+assert_not_contains "…an agent the operator put in plan mode can" "ExitPlanMode" "$("$BIN" claude alpha --plan --dry-run)"
+mock_ctl tp-pl interactive; mock_ctl tp-pl screen "$(cat "$FX/claude-plan-approval.txt")"; "$BIN" claude alpha --bg --role reader --name tp-pl >/dev/null
+wait_for 5 "$P capture-pane -p -t '=tp-pl:' | grep -q 'shift+tab'"
+assert_eq "A reader showing the plan approval is WAITING" "WAITING" "$(st tp-pl .state)"
+out=$(PRAMA_SESSION=tp-dc "$BIN" send tp-pl "1" 2>&1); rc=$?
+assert_true "…and no agent can answer it" "[ $rc -ne 0 ] && [[ \"\$out\" == *'solo una persona'* ]]"
+pl_agent() { pgrep -P "$($P display-message -p -t '=tp-pl:' '#{pane_pid}')" | head -n 1; }
+old_ap=$(pl_agent)
+"$BIN" fleet restart tp-pl >/dev/null 2>&1
+wait_for 8 '_np=$(pl_agent); [ -n "$_np" ] && [ "$_np" != "$old_ap" ]'
+assert_contains "…and a restart keeps the reader without it" "--disallowedTools=ExitPlanMode" "$(ps -o args= -p "$(pl_agent)")"
+"$BIN" stop tp-pl >/dev/null 2>&1
 sock3="prama-test-env3-$$"
 PRAMA_TMUX_SOCKET=$sock3 CLAUDECODE=1 CLAUDE_CODE_MESSAGING_TOKEN=secreto "$BIN" claude alpha --bg --name tp-envc >/dev/null 2>&1
 assert_true "A server started from inside Claude Code does not pass its identity on" \

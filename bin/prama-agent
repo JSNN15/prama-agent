@@ -5,7 +5,7 @@
 
 set -u
 
-VERSION="6.16.0"
+VERSION="6.16.1"
 
 # Status line fast path: agy redraws it several times per second, so the last line is reused
 # for PRAMA_SL_MIN seconds with bash builtins only (no forks, before anything else runs).
@@ -995,7 +995,7 @@ if (( DRY || DIRECT )); then
   fi
   ROLE_PROMPT=""
   [ "$ROLE" != "executor" ] && ROLE_PROMPT=$(build_role_system_prompt "$ROLE" "$SESSION_NAME" "$ZONE")
-  PROFILE=$PROFILE build_agent_command "$AGENT" "$PERM_MODE" "$REMOTE" "$SESSION_NAME" "$ROLE_PROMPT" ${PASS[@]+"${PASS[@]}"}
+  AGENT_ROLE=$ROLE PROFILE=$PROFILE build_agent_command "$AGENT" "$PERM_MODE" "$REMOTE" "$SESSION_NAME" "$ROLE_PROMPT" ${PASS[@]+"${PASS[@]}"}
   if (( DRY )); then
     printf -v ESCAPED '%q ' "${CMD[@]}"
     printf 'cd %q && ROLE=%q PERM=%q REMOTE=%q PROFILE=%q tmux -L %q new-session -s %q -- %s\n' \

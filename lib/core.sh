@@ -1112,6 +1112,8 @@ screen_dialog() {
     [[ "$line" =~ ^[[:space:]]*❯ && ! "$line" =~ ^[[:space:]]*❯[[:space:]]*[0-9]+\. ]] && return 1
     # Claude Code: "Esc to cancel · Tab to amend", "Enter to select · … to navigate · Esc to cancel"
     [[ "$line" =~ ^[[:space:]]*(esc\ to\ cancel|enter\ to\ confirm|enter\ to\ select)[[:space:]]+·[[:space:]] ]] && return 0
+    # …and its plan approval, which has no such footer (under its third option)
+    [[ "$line" =~ ^[[:space:]]*shift\+tab\ to\ approve\ with\ this\ feedback ]] && return 0
   done
   for (( i = n > 2 ? n - 2 : 0; i < n; i++ )); do
     line=${all[i]}
@@ -1119,7 +1121,7 @@ screen_dialog() {
     [[ "$line" == *navigate* && ( "$line" == *"tab amend"* || "$line" == *"esc skip"* ) ]] && return 0
   done
   for line in "${all[@]}"; do
-    [[ "$line" =~ ^[[:space:]]*(do\ you\ want\ to\ proceed\?|do\ you\ want\ to\ allow\ this\ connection\?|requesting\ permission\ for:) ]] && q=1
+    [[ "$line" =~ ^[[:space:]]*(do\ you\ want\ to\ proceed\?|would\ you\ like\ to\ proceed\?|do\ you\ want\ to\ allow\ this\ connection\?|requesting\ permission\ for:) ]] && q=1
     [[ "$line" =~ ^[[:space:]]*(❯[[:space:]]*)?1\.[[:space:]] ]] && opt=1
     [[ "$line" =~ ^[[:space:]]*mcp\ server\ .*requests\ your\ input[[:space:]]*$ ]] && return 0
   done
