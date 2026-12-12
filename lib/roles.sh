@@ -214,7 +214,7 @@ Multi-agent bus commands (run them with your Bash tool):
 EOF
 )
   models_help="Models: claude → opus | sonnet | haiku (or a full id); agy → ids from 'prama-agent fleet models agy'
-(e.g. gemini-3.8-flash-high). Use fast/cheap models for mechanical tasks (tests, scoped refactors,
+(e.g. gemini-4-carbon-medium). Use fast/cheap models for mechanical tasks (tests, scoped refactors,
 documentation) and the most capable ones for design and delicate changes.
 Before launching anyone, run 'prama-agent fleet agents': it shows which accounts are installed, how
 much quota each has left and when it resets. Pick the cheapest agent and model that can do each task
@@ -272,6 +272,8 @@ Fleet management (you manage your agents; everything returns JSON with --json):
 - Agents you can launch, each account's quota and a cost hint:     prama-agent fleet agents
 - Available agents and presets (profiles with skills):              prama-agent fleet presets
 - Launch an extra agent:  prama-agent fleet spawn <$agents_list> $zone [--role executor|reader] [--model M] [--preset P] [--name N] [--worktree branch] [--task "initial instruction"]
+- A reader only reads (its plan mode stays on): it answers with a bus report and cannot write files
+  or commit. Work that writes files goes to an executor, on its own branch.
 - Add several executors to your team at once: prama-agent swarm $zone --workers agy:3 [--worker-model M] --no-open
 - Assigning by role (e.g. 'bus assign executor "…"') picks from your team's agents first.
 - Change the model (restarts in the same pane and keeps the conversation): prama-agent fleet model <session> <model>
@@ -314,6 +316,9 @@ You are a READER / AUDITOR agent in strict READ-ONLY mode in zone '$zone'.
 Do NOT modify files or run destructive commands. Analyze architecture, logs and bugs,
 and report your findings with:
   prama-agent bus report "<findings>"
+Plan mode is how your read-only is enforced, and it stays on: there is no plan to approve and nobody
+to approve one. Your deliverable is that report, with the findings in it. If a task asks you to write
+a file or commit, do not: report what you found and say that the writing needs an executor.
 $bus_help
 EOF
       ;;
@@ -348,7 +353,7 @@ Comandos del bus multi-agente (ejecútalos con tu herramienta Bash):
 EOF
 )
   models_help="Modelos: claude → opus | sonnet | haiku (o un id completo); agy → ids de 'prama-agent fleet models agy'
-(p. ej. gemini-3.8-flash-high). Usa modelos rápidos/baratos para tareas mecánicas (tests, refactors
+(p. ej. gemini-4-carbon-medium). Usa modelos rápidos/baratos para tareas mecánicas (tests, refactors
 acotados, documentación) y los más capaces para diseño y cambios delicados.
 Antes de lanzar a alguien, corre 'prama-agent fleet agents': muestra qué cuentas están instaladas, cuánta
 cuota le queda a cada una y cuándo se reinicia. Elige el agente y modelo más barato que haga bien cada
@@ -406,6 +411,8 @@ Gestión de la flota (tú administras a tus agentes; todo devuelve JSON con --js
 - Agentes que puedes lanzar, cuota de cada cuenta y costo:          prama-agent fleet agents
 - Agentes disponibles y presets (perfiles con skills):              prama-agent fleet presets
 - Lanzar un agente extra:  prama-agent fleet spawn <$agents_list> $zone [--role executor|reader] [--model M] [--preset P] [--name N] [--worktree rama] [--task "instrucción inicial"]
+- Un lector solo lee (su modo plan no se apaga): responde con un bus report y no puede escribir
+  archivos ni hacer commit. El trabajo que escribe archivos va a un ejecutor, en su rama.
 - Sumar varios ejecutores a tu equipo de una vez: prama-agent swarm $zone --workers agy:3 [--worker-model M] --no-open
 - Asignar por rol (p. ej. 'bus assign executor "…"') elige primero entre los agentes de tu equipo.
 - Cambiar el modelo (reinicia en el mismo panel y conserva la conversación): prama-agent fleet model <sesión> <modelo>
@@ -449,6 +456,10 @@ Eres un Agente LECTOR / AUDITOR en modo de SOLO LECTURA estricto en la zona '$zo
 NO modifiques archivos ni ejecutes comandos destructivos. Analiza arquitectura, logs y bugs,
 y reporta tus hallazgos con:
   prama-agent bus report "<hallazgos>"
+El modo plan es lo que hace cumplir tu solo lectura, y no se apaga: no hay un plan que aprobar ni
+nadie que lo apruebe. Lo que entregas es ese reporte, con los hallazgos dentro. Si una tarea te pide
+escribir un archivo o hacer commit, no lo hagas: reporta lo que encontraste y di que escribirlo
+necesita un ejecutor.
 $bus_help
 EOF
       ;;
@@ -552,6 +563,42 @@ _runner_cleanup() {
   state_remove "$s" "$how"
 }
 
+# _runner_run <command…> → its exit code. Runs the agent in the pane's foreground and waits for it with
+# `wait`, so that a hangup acts at once. Bash runs a trap only after a foreground command ends, and when
+# the session or the whole tmux server goes away the kernel signals only the pane's leader (this
+# supervisor): the agent just reads EOF, and one that keeps going without its terminal (agy ignores
+# SIGHUP) would hold the supervisor, orphaned, for good. The agent keeps the pane's process group, its
+# terminal and the signal dispositions it always had (bash ignores SIGINT and SIGQUIT in background
+# commands: they are put back); meanwhile Ctrl+C belongs to the agent, not to the supervisor.
+_runner_run() {
+  local rc=0
+  trap '' INT
+  trap '_runner_hangup' HUP TERM
+  ( trap - INT QUIT; exec "$@" ) <&0 &
+  _RUNNER_AGENT=$!
+  wait "$_RUNNER_AGENT" || rc=$?
+  _RUNNER_AGENT=''
+  trap '_runner_cleanup signal; exit 130' INT TERM HUP
+  return "$rc"
+}
+
+# _runner_hangup — the pane's terminal is gone, or the supervisor was told to stop: the agent goes too,
+# since nobody could see or stop it any more. Like tmx_kill: TERM to the pane's process group, then
+# KILL to the agent if it is still there after 5 s.
+_runner_hangup() {
+  trap '' HUP TERM INT
+  local pid=${_RUNNER_AGENT:-} pg i
+  if [ -n "$pid" ]; then
+    pg=$(ps -o pgid= -p "$$" 2>/dev/null | tr -d ' ')
+    # Only a group this supervisor leads (the pane's): never one it merely belongs to.
+    if [ "$pg" = "$$" ]; then kill -TERM -- "-$pg" 2>/dev/null; else kill -TERM "$pid" 2>/dev/null; fi
+    for (( i = 0; i < 50; i++ )); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+    kill -KILL "$pid" 2>/dev/null
+  fi
+  _runner_cleanup signal
+  exit 130
+}
+
 # Shows an error inside the pane and waits for a key so the message is not lost when the pane closes.
 _runner_fatal() {
   refresh_dimensions
@@ -627,7 +674,7 @@ _runner_daemon_loop() {
       bus_event started "$session" "$src" "$task"
       build_daemon_turn "$session" "$perm" "$task" "$zone" -- "$@"
       rc=0
-      "${DAEMON_TURN[@]}" || rc=$?
+      _runner_run "${DAEMON_TURN[@]}" || rc=$?
       bus_event completed "$session" "$src" "$task" "$rc"
       if (( rc == 0 )); then
         printf '\n %s%s%s %s(rc=0)%s\n' "$C_LIVE" "$(_t '✔ completed')" "$C_OFF" "$C_MUTED" "$C_OFF"
@@ -696,7 +743,7 @@ internal_runner() {
   # Defensive: the entrypoint is expected to call prama_init first (config + providers.env).
   (( ${#ZONES[@]} )) || prama_init
 
-  _RUNNER_SESSION=$session_name
+  _RUNNER_SESSION=$session_name _RUNNER_AGENT=''
   trap '_runner_cleanup' EXIT
   trap '_runner_cleanup signal; exit 130' INT TERM HUP
 
@@ -768,7 +815,7 @@ internal_runner() {
     printf '\n'
 
     exit_code=0
-    "$@" || exit_code=$?
+    _runner_run "$@" || exit_code=$?
 
     if (( oneshot )); then
       exit "$exit_code"

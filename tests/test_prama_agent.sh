@@ -273,6 +273,25 @@ wait_for 5 "$P capture-pane -p -t '=tp-hup:' | grep -q MOCK_AGENT"
 hpid=$(pgrep -f "$TMP_ROOT/bin/agy" | head -n 1)
 "$BIN" stop tp-hup >/dev/null 2>&1
 assert_true "An agent that ignores SIGHUP does not survive 'stop'" "[ -n '$hpid' ] && wait_for 7 '! kill -0 $hpid 2>/dev/null'"
+# The whole server going away (a crash, tmux kill-server) signals only each pane's leader, the
+# supervisor; the agent just reads EOF. The supervisor used to sit waiting for it, both orphaned.
+sockh="prama-test-hup-$$"
+mock_ctl tp-hup2 interactive; mock_ctl tp-hup2 nohup
+PRAMA_TMUX_SOCKET=$sockh "$BIN" agy alpha --bg --name tp-hup2 >/dev/null
+wait_for 5 "tmux -L $sockh capture-pane -p -t '=tp-hup2:' | grep -q MOCK_AGENT"
+rpid=$(tmux -L "$sockh" display-message -p -t '=tp-hup2:' '#{pane_pid}')
+hpid=$(pgrep -P "$rpid" | head -n 1)
+tmux -L "$sockh" kill-server
+assert_true "When the tmux server dies, an agent that ignores SIGHUP goes with it" "[ -n '$hpid' ] && wait_for 8 '! kill -0 $hpid 2>/dev/null'"
+# Gone, or a zombie waiting for a reaper: in a container PID 1 may never reap the orphaned supervisor.
+assert_true "…and so does its supervisor" "[ -n '$rpid' ] && wait_for 3 '! kill -0 $rpid 2>/dev/null || [[ \$(ps -o stat= -p $rpid 2>/dev/null) == Z* ]]'"
+assert_true "…leaving no state behind" "[ ! -e '$STATE/bus/state/tp-hup2.env' ]"
+rm -rf "$STATE/bus/closed/tp-hup2"
+mock_ctl tp-int interactive; "$BIN" claude alpha --bg --name tp-int >/dev/null
+wait_for 5 "$P capture-pane -p -t '=tp-int:' | grep -q MOCK_AGENT"
+$P send-keys -t '=tp-int:' C-c
+assert_true "Ctrl+C belongs to the agent: its supervisor stays, with the scrollback" "wait_for 5 \"$P capture-pane -p -t '=tp-int:' -S -40 | grep -q PRAMA_STANDBY\""
+"$BIN" stop tp-int >/dev/null 2>&1
 
 section "Supervised session E2E"
 MOCK_SLEEP=2 "$BIN" claude alpha --bg --role coordinator --name tp-e2e --profile deepseek >/dev/null
@@ -847,6 +866,10 @@ evc "$EW" e1; evp verify "$TE" --done >/dev/null; evc "$EW" e2
 assert_eq "Closing the worker does not make a changed task good again" "outdated" "$(evjq "$TE" .flags)"
 evm prama/e/claude --test true
 assert_eq "A merge by branch name, of a closed worker, records on its tasks" "merge checked" "$(evjq "$TE" '.proof + " " + .flags')"
+# The branch a closed worker left behind is older than what was checked on the base afterwards:
+# nothing moved (it used to read "changed after it was checked" forever, told hourly).
+evc "$EV" base-after; evp accept "$TE" "checked on main after the merge" >/dev/null
+assert_eq "A leftover branch behind a check on the base is not a change" "reviewed" "$(evjq "$TE" .flags)"
 assert_contains "The coordinator's prompt knows the three ways" "plan accept T3" "$(bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; source "'"$REPO_DIR"'/lib/roles.sh"; build_role_system_prompt coordinator s z')"
 "$BIN" swarm stop ev --team e >/dev/null 2>&1; "$BIN" stop --all -y >/dev/null 2>&1
 out=$(PRAMA_SESSION=ghost-session "$BIN" plan ev --team e accept "$TB" "sin coordinador" 2>&1); rc=$?
@@ -1289,6 +1312,11 @@ assert_contains "…with its reason" "trust|" "$(bash -c 'source "'"$REPO_DIR"'/
 quoted=$'● The dialog said:\n  Do you want to proceed?\n  1. Yes\n  Esc to cancel · Tab to amend\n──────────\n❯ \n──────────\n  ⏸ manual mode on · ? for shortcuts'
 assert_eq "A dialog quoted in the conversation, with the input box below, is not one" "no" "$(is_dialog "$quoted")"
 assert_eq "A question with its options is one, even with no keys footer" "yes" "$(is_dialog $'Do you want to proceed?\n❯ 1. Yes\n  2. No')"
+# A reader in plan mode stopped there and read as READY: tasks were typed over it, and agents answered
+# it with send "1" (Enter there approves the plan and turns auto mode on). The plan line is not original.
+assert_eq "Claude's plan approval is one too (real screen; it has no keys footer)" "yes" "$(is_dialog "$(cat "$FX/claude-plan-approval.txt")")"
+assert_eq "…by its question, or by the hint under its third option" "yes yes" \
+  "$(is_dialog "$(grep -v 'shift+tab' "$FX/claude-plan-approval.txt")") $(is_dialog "$(grep -v 'proceed' "$FX/claude-plan-approval.txt")")"
 assert_eq "agy's footer (from Herdr's manifest; not checked against agy here)" "yes" "$(is_dialog $'Allow?\n↑↓ navigate · enter select · tab amend')"
 assert_eq "agy's lowercase working footer" "yes" "$(is_working $'──────── esc to cancel')"
 assert_eq "agy's Braille spinner" "yes" "$(is_working $'⠋ Planning the change')"
@@ -1325,6 +1353,19 @@ out=$("$BIN" claude alpha --ask --dry-run -- --permission-mode acceptEdits)
 assert_not_contains "…unless the operator chose one" "--permission-mode default" "$out"
 assert_not_contains "yolo and plan keep theirs" "--permission-mode default" "$("$BIN" claude alpha --yolo --dry-run) $("$BIN" claude alpha --plan --dry-run)"
 assert_not_contains "agy has no such mode" "--permission-mode" "$("$BIN" agy alpha --ask --dry-run)"
+assert_contains "A reader cannot ask to leave plan mode: nobody would answer, and Enter means yes" "--disallowedTools=ExitPlanMode" "$("$BIN" claude alpha --role reader --dry-run)"
+assert_not_contains "…an agent the operator put in plan mode can" "ExitPlanMode" "$("$BIN" claude alpha --plan --dry-run)"
+mock_ctl tp-pl interactive; mock_ctl tp-pl screen "$(cat "$FX/claude-plan-approval.txt")"; "$BIN" claude alpha --bg --role reader --name tp-pl >/dev/null
+wait_for 5 "$P capture-pane -p -t '=tp-pl:' | grep -q 'shift+tab'"
+assert_eq "A reader showing the plan approval is WAITING" "WAITING" "$(st tp-pl .state)"
+out=$(PRAMA_SESSION=tp-dc "$BIN" send tp-pl "1" 2>&1); rc=$?
+assert_true "…and no agent can answer it" "[ $rc -ne 0 ] && [[ \"\$out\" == *'solo una persona'* ]]"
+pl_agent() { pgrep -P "$($P display-message -p -t '=tp-pl:' '#{pane_pid}')" | head -n 1; }
+old_ap=$(pl_agent)
+"$BIN" fleet restart tp-pl >/dev/null 2>&1
+wait_for 8 '_np=$(pl_agent); [ -n "$_np" ] && [ "$_np" != "$old_ap" ]'
+assert_contains "…and a restart keeps the reader without it" "--disallowedTools=ExitPlanMode" "$(ps -o args= -p "$(pl_agent)")"
+"$BIN" stop tp-pl >/dev/null 2>&1
 sock3="prama-test-env3-$$"
 PRAMA_TMUX_SOCKET=$sock3 CLAUDECODE=1 CLAUDE_CODE_MESSAGING_TOKEN=secreto "$BIN" claude alpha --bg --name tp-envc >/dev/null 2>&1
 assert_true "A server started from inside Claude Code does not pass its identity on" \
@@ -1786,6 +1827,67 @@ rm -f "$TGENV"
 sed -i '/^PRAMA_TELEGRAM=/d' "$XDG_CONFIG_HOME/prama-agent/config.env"
 out=$("$BIN" telegram alerts --porcelain 2>&1); rc=$?
 assert_true "A module read on first use works like one always loaded" "[ $rc -eq 0 ] && [ \"\$($BIN memory show alpha >/dev/null 2>&1; echo \$?)\" = 0 ] && [ \"\$($BIN lang >/dev/null 2>&1; echo \$?)\" = 0 ] && [ \"\$($BIN feedback list --json | jq -e 'type' >/dev/null; echo \$?)\" = 0 ] && [ \"\$($BIN fleet status --json | jq -e 'type' >/dev/null; echo \$?)\" = 0 ]"
+
+section "Fast paths, keys and fewer alerts (v6.17)"
+L='source "'"$REPO_DIR"'/lib/core.sh"; source "'"$REPO_DIR"'/lib/ui.sh"; source "'"$REPO_DIR"'/lib/swarm.sh"; source "'"$REPO_DIR"'/lib/health.sh"; prama_init >/dev/null 2>&1'
+out=$(bash -c "$L"'; snapshot_procs; ps() { echo CALLED; }; r=$(snapshot_procs; resolve_pane_agent_pid $$); echo "${r:+ok}"')
+assert_eq "A subshell reuses its parent's process snapshot (no ps per agent)" "ok" "$out"
+out=$(bash -c "$L"'; declare -gA W_PREV=([tp-a]=WORKING [tp-b]=BLOCKED:limit); _watch_publish_states; ST_VIEW_AT=-1; printf "%s %s " "$(session_state_view tp-a)" "$(session_state_view tp-b)"
+  sed -i "s/^TS=.*/TS=1/" "$PRAMA_BUS_DIR/states.view"; ST_VIEW_AT=-1; state_view_load; echo "${#ST_VIEW[@]}"')
+assert_eq "The watchdog publishes states for display; an old file is ignored" "WORKING BLOCKED 0" "$out"
+out=$(bash -c "$L"'; declare -gA W_PEND=() W_TOLD=(); W_ONE_SHOT=0; _watch_alert() { echo "ALERT $2"; }
+  PRAMA_ALERT_GRACE=1; _watch_alert_later s1 BLOCKED:limit "m1"; _watch_alert_due s1 BLOCKED:limit; echo "early:${W_TOLD[s1]:-no}"
+  sleep 1.2; _watch_alert_due s1 BLOCKED:limit
+  _watch_alert_later s2 BLOCKED:server_error "m2"; sleep 1.2; _watch_alert_due s2 READY; echo "s2:${W_TOLD[s2]:-no}"')
+assert_eq "A block is told only after the grace period, and a blip never" $'early:no\nALERT m1\ns2:no' "$out"
+out=$(bash -c "$L"'; declare -gA W_QGROUP=() W_QALERTED=(); _watch_alert() { echo "ALERT"; }
+  W_QGROUP[agy/default:7d]="100|s1|1999999999"; _watch_quota_alerts
+  W_QALERTED=(); W_QSEEN_LOADED=0; W_QGROUP[agy/default:7d]="100|s1|1999999999"; _watch_quota_alerts
+  W_QGROUP[agy/default:7d]="95|s1|2000000000"; _watch_quota_alerts' | grep '^ALERT')
+assert_eq "A quota warning is sent once per window, even after a watchdog restart" $'ALERT\nALERT' "$out"
+out=$(bash -c "$L"'; declare -gA W_PEND=() W_TOLD=() W_OKAT=() W_LAST=(); W_ONE_SHOT=0; _watch_alert() { echo "ALERT $2"; }
+  PRAMA_ALERT_GRACE=1; _watch_alert_later f BLOCKED:server_error "flap"; _watch_alert_due f BLOCKED:server_error
+  sleep 0.6; _watch_alert_due f WORKING; sleep 0.6; _watch_alert_later f BLOCKED:server_error "flap"; _watch_alert_due f BLOCKED:server_error
+  _watch_alert_later f BLOCKED:server_error "flap"; sleep 1.1; _watch_alert_due f BLOCKED:server_error; _watch_alert_due f BLOCKED:server_error')
+assert_eq "An agent that keeps falling back into a block is told, once" "ALERT flap" "$out"
+out=$(bash -c "$L"'; declare -gA W_PREV=([tp-d]=READY); bus_can_inject() { return 1; }; tmx_send() { echo TYPED; }
+  _watch_note tp-d "[PRAMA] x"; echo "queue=$(queue_len tp-d) digest=$(grep -c . "$PRAMA_BUS_DIR/digest/tp-d")"')
+assert_eq "A note that cannot be typed waits in the digest only (never twice)" "queue=0 digest=1" "$out"
+out=$(bash -c "$L"'; source "'"$REPO_DIR"'/lib/tui.sh"; TUI_VANISHED=1; S_NAME=(); TUI_FILTER=""; TUI_SEL_KEY=""; tui_hub_build_items; echo "${HUB_ITEMS[0]} ${TUI_ACTS[0]} ${#TUI_ACTS[@]}=$(( ${#HUB_ITEMS[@]} - HUB_NS ))"' 2>&1 | tail -1)
+assert_contains "The menu draws and runs the same actions when Restore is offered" "a:restore restore" "$out"
+out=$(bash -c "$L"'; declare -gA W_PREV=([tp-c]=WORKING); tmx_send() { printf "%s\n" "$2"; }
+  _watch_note tp-c "[PRAMA] one"; _watch_note tp-c "[PRAMA] two"; _watch_note tp-c "[PRAMA] one"
+  _watch_digest_flush tp-c; _watch_digest_flush tp-c || echo "empty"')
+assert_eq "Notes for a busy agent arrive together, once each" $'[PRAMA] Mientras trabajabas (2 notas): • [PRAMA] one • [PRAMA] two\nempty' "$out"
+out=$(bash -c "$L"'; source "'"$REPO_DIR"'/lib/plan.sh"; declare -gA W_PREV=(); prama_sessions() { echo tp-co; }; session_role() { echo coordinator; }
+  plan_alerts() { printf "%s\n" "[PRAMA] Plan: T1 a" "[PRAMA] Plan: T2 b"; }; bus_can_inject() { return 0; }; tmx_send() { printf "TYPED %s\n" "$2"; }; bus_event() { :; }
+  _watch_plans' | grep '^TYPED')
+assert_eq "A pass's plan notes are one message" "TYPED [PRAMA] Plan, 2 notas: • T1 a • T2 b" "$out"
+assert_eq "\"run /login to restore Remote Control\" does not block an agent" "none" \
+  "$(bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; screen_block_reason "$1" || echo none' _ "$(cat "$FX/claude-remote-control-login.txt")")"
+assert_contains "…a real login prompt still does" "login|" \
+  "$(bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; screen_block_reason "$1" || echo none' _ $'⏺ Done.\n  Please run /login to continue')"
+mock_ctl tp-k-alpha interactive; "$BIN" claude alpha --bg --name tp-k-alpha >/dev/null
+mock_ctl tp-k-beta interactive; "$BIN" claude alpha --bg --name tp-k-beta >/dev/null
+wait_for 5 "$P capture-pane -p -t '=tp-k-beta:' | grep -q MOCK_AGENT"
+assert_contains "A session by a unique part of its name" "MOCK_AGENT" "$("$BIN" logs bet 20 2>&1)"
+n=$("$BIN" sessions | grep -n '^tp-k-alpha$' >/dev/null; bash -c "$L"'; i=0; while IFS="|" read -r s _ _; do i=$((i+1)); [ "$s" = tp-k-alpha ] && echo $i; done < <(prama_team_order)')
+assert_contains "…by its number in the list" "MOCK_AGENT" "$("$BIN" logs "$n" 20 2>&1)"
+out=$("$BIN" logs tp-k 20 2>&1); rc=$?
+assert_true "…and an ambiguous one is refused, naming the candidates" "[ $rc -ne 0 ] && [[ \"\$out\" == *tp-k-alpha*tp-k-beta* || \"\$out\" == *tp-k-beta*tp-k-alpha* ]]"
+out=$(PRAMA_SESSION=tp-k-alpha "$BIN" logs bet 20 2>&1); rc=$?
+assert_true "Agents name sessions exactly (no guesses)" "[ $rc -ne 0 ]"
+conf=$(cat "$STATE/tmux.conf")
+assert_contains "Alt+1…9 go to an agent" "bind -n M-3 run-shell" "$conf"
+assert_contains "prefix Space opens a menu of every action" "bind Space run-shell" "$conf"
+assert_contains "prefix ? shows the shortcuts" "bind ? run-shell" "$conf"
+assert_contains "A right click opens prama's menu, not tmux's Kill/Respawn" "MouseDown3Pane if-shell -F '#{mouse_any_flag}'" "$conf"
+assert_not_contains "The bar is not hidden by TERM (prama inside the user's tmux)" "#{m:tmux*,#{client_termname}}" "$conf"
+"$BIN" cockpit alpha --no-attach >/dev/null 2>&1
+assert_true "Cockpit viewers are known by their terminal" "$P show-options -gv @prama_viewer_ttys | grep -q /dev/"
+out=$("$BIN" --internal-nav helptext < /dev/null 2>&1)
+assert_contains "The shortcuts popup lists Alt+1…9 and the no-Alt menu" "Ctrl+b Espacio" "$out"
+"$BIN" stop --all -y >/dev/null 2>&1
 
 section "UI engine"
 out=$(bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; source "'"$REPO_DIR"'/lib/ui.sh"; str_width "ab"; echo; str_width "🤝 ab"; echo; str_width "✦ x"')

@@ -46,7 +46,7 @@ celular), se refresca cada 2 s y admite toques y rueda del ratón.
 
 ```bash
 prama-agent swarm backend --team arquitectura --workers agy:2 --task "Separar el módulo de facturación"
-prama-agent swarm backend --team seguridad --workers agy:1,claude:1 --worker-model gemini-3.8-flash-high
+prama-agent swarm backend --team seguridad --workers agy:1,claude:1 --worker-model gemini-4-carbon-medium
 prama-agent swarm backend --team docs --workers agy:1 --task "Documentar la API pública"
 prama-agent swarm backend --team pagos --workers auto --task "…"   # el coordinador elige agentes y modelos
 prama-agent swarm backend --team pagos --workers ask --task "…"    # …o te los propone antes de lanzarlos
@@ -85,9 +85,24 @@ Dentro del tmux de prama, desde cualquier agente o desde el cockpit:
 | `Alt+o` | `▲ 2 <nombre>` / `★ <nombre>` | [lo que te necesita](#lo-que-te-necesita), el siguiente con cada pulsación; si no hay nada pendiente, tu [asistente](#asistentes-agentes-que-trabajan-para-ti) más reciente |
 | `Ctrl+b n` / `Ctrl+b p` | `▶` / `◀` (celular) | agente siguiente / anterior; dentro del cockpit, el panel siguiente / anterior |
 | `Ctrl+b z` | | agrandar el panel con el foco en el cockpit |
+| `Alt+1` … `Alt+9` | | ir directo al agente 1…9, en el orden de la lista de agentes |
+| `Ctrl+b Espacio` | clic derecho | un menú con todas las acciones de arriba, cada una con su tecla: nada que recordar y sin Alt |
+| `Ctrl+b ?` | `?` | los atajos, dentro del agente |
 
-Las teclas se configuran con `PRAMA_MENU_KEY`, `PRAMA_NAV_KEY`, `PRAMA_COCKPIT_KEY` y `PRAMA_ASSIST_KEY`;
-los botones funcionan con toques en Termius, Blink o cualquier terminal con soporte de mouse.
+Cada botón muestra su tecla (`◂ MENU Alt+m`, `☰ AGENTES Alt+a`, `▦ COCKPIT Alt+c`). Las teclas se
+configuran con `PRAMA_MENU_KEY`, `PRAMA_NAV_KEY`, `PRAMA_COCKPIT_KEY` y `PRAMA_ASSIST_KEY`
+(`PRAMA_JUMP_KEYS=0` deja `Alt+1…9` al agente); los botones funcionan con toques en Termius, Blink o
+cualquier terminal con soporte de mouse. El clic derecho abre el menú de prama en vez del de tmux (cuyos
+Kill y Respawn perderían la conversación del agente); una aplicación que pidió el mouse sigue recibiendo
+sus clics. Dentro de tu propio tmux, prama conserva su barra y sus botones.
+
+**¿Alt no hace nada?** En Mac la tecla Opción escribe caracteres (µ, å…) salvo que la terminal la envíe
+como Meta: Terminal › Ajustes › Perfiles › Teclado › "Usar Opción como tecla Meta"; iTerm2 › Profiles ›
+Keys › Left Option key › Esc+. Sin eso, `Ctrl+b Espacio` lo hace todo.
+
+Desde la línea de comandos, `attach`, `logs` y `capture` también aceptan el número de un agente en esa
+lista o una parte única de su nombre (`prama-agent attach 3`, `prama-agent logs rev`). Los comandos que
+cierran o escriben (`stop`, `send`), y los agentes, siempre necesitan el nombre exacto.
 
 ### Lo que te necesita
 
@@ -390,7 +405,8 @@ prama-agent restore --all           # todo lo que terminó solo, primero los coo
 - **Se te avisa.** Cuando una sesión termina y nadie la cerró desde prama, el watchdog avisa una vez a su
   coordinador, a tus terminales y a Telegram, con el comando a correr. Cerrarla con `fleet kill`, `stop`,
   `swarm stop` o su propio menú no genera alerta, y aun así puede volver si cambias de idea. Un servidor
-  recién reiniciado todavía no tiene watchdog que te avise: `prama-agent status` muestra lo que terminó.
+  recién reiniciado todavía no tiene watchdog que te avise: el menú muestra primero `↺ Restaurar` (un
+  Enter lo trae todo de vuelta) y `prama-agent status` muestra lo que terminó.
 - **Vuelve como estaba.** Sus tareas en cola siguen ahí, un miembro vuelve a su equipo (restaura primero
   al coordinador; `--all` lo hace) y un agente lanzado desde un equipo recibe de nuevo su prompt de rol.
 - **Se niega antes que adivinar:** si otro proceso sigue usando la conversación (dos escritores la
@@ -413,13 +429,37 @@ leyendo de su pantalla, que además detecta los diálogos que aparecen antes de 
 confianza en la carpeta, selector de modelo). Si ya usas una statusline propia en Claude Code, prama la
 encadena.
 
+### Qué les dice el watchdog a los agentes, y cuándo
+
+Cada mensaje escrito en un coordinador le cuesta un turno sobre todo su contexto, así que el watchdog dice
+poco, y una vez:
+
+- **Un bloqueo o una detención se avisa después de `PRAMA_ALERT_GRACE` segundos (90).** Los errores del
+  servidor y los límites momentáneos que se resuelven solos en ese tiempo nunca se avisan, ni tampoco su
+  recuperación: "se recuperó" llega solo a quien supo del problema. Un agente cerrado a propósito ya no
+  está para entonces. Uno que recae una y otra vez (bloqueado, unos segundos trabajando, bloqueado de
+  nuevo) cuenta desde la primera vez, y el mismo problema no se vuelve a avisar en `PRAMA_ALERT_REPEAT`
+  segundos (30 min).
+- **Un agente ocupado recibe sus notas juntas.** Mientras trabaja (o está bloqueado), las notas del
+  watchdog esperan en un resumen, cada una una vez (las `PRAMA_DIGEST_MAX` más nuevas, 12), y llegan como
+  un solo mensaje cuando vuelve a su prompt.
+- **Notas del plan:** todas las de una pasada en un mensaje, como mucho una por tarea y tipo cada hora, y
+  la misma nota de nuevo solo si la tarea cambió o después de `PRAMA_PLAN_REPEAT` segundos (6 h). Quedan en el bus como eventos `plan`.
+- **Cuota:** un aviso por cuenta y ventana (la ventana se identifica por su hora de reinicio, guardada en
+  disco), así que ni una baja bajo `PRAMA_QUOTA_WARN` ni un reinicio del watchdog lo repiten.
+- El "run /login to restore Remote Control" de Claude Code no es un bloqueo: el agente sigue trabajando.
+
+El watchdog además publica el estado de cada agente en cada pasada (`PRAMA_STATE_VIEW_TTL`, 15 s), así la
+lista de agentes, `status`, `bus status` y `fleet status` muestran la flota sin leer cada pantalla. Nada
+que escriba en un agente confía en esa copia: la entrega siempre lee la pantalla.
+
 ## Roles y enjambres
 
 | Rol | Uso |
 | --- | --- |
 | `✦ executor` | implementa y prueba; informa con `prama-agent bus report` |
 | `❖ coordinator` | planifica, delega con `bus assign` y administra la flota |
-| `◉ reader` | revisor de solo lectura (plan mode) |
+| `◉ reader` | revisor de solo lectura: plan mode, del que no puede salir; responde con `bus report` |
 | `♺ daemon` | procesa una cola de tareas en bucle (`--loop 60 --task "…"`) |
 | `★ assistant` | trabaja para ti: le hablas tú y reporta a su coordinador (`--brief "…"`, ver [asistentes](#asistentes-agentes-que-trabajan-para-ti)) |
 
@@ -472,7 +512,11 @@ Garantías de diseño (detalle en [docs/ARCHITECTURE.md](ARCHITECTURE.md)):
 - Las claves de API nunca aparecen en la línea de comandos (`ps`); se aplican dentro del panel.
 - Objetivos tmux exactos: cerrar `prama-claude` nunca cierra `prama-claude-backend`.
 - Cerrar una sesión envía TERM, y luego KILL, al grupo de procesos de cada panel: un agente que ignora
-  `SIGHUP` no sobrevive.
+  `SIGHUP` no sobrevive. Cuando la terminal de un panel desaparece por otra vía (su sesión cerrada desde
+  tmux, o el servidor tmux caído), su supervisor termina al agente de la misma forma: ningún agente sigue
+  corriendo donde nadie lo ve ni lo puede detener.
+- Un lector no puede pedir salir del plan mode (Claude: sin `ExitPlanMode`), y la aprobación del plan
+  cuenta como diálogo: no se escribe nada encima y ningún agente puede responderla.
 - **Un agente nunca da más de lo que tiene.** No puede lanzar ni editar a otro agente con más permisos
   que los suyos, ni pasarle un flag de permisos al CLI que lanza.
 - **Política del servidor:** `PRAMA_ALLOW_YOLO=0` rechaza yolo en todas partes, `PRAMA_PROFILES` lista
@@ -533,7 +577,7 @@ Los agentes usan prama todo el día, así que son los primeros en notar cuando a
 roles traen un canal interno para eso:
 
 ```bash
-prama-agent feedback "fleet model agy-backend-2 gemini-4-argon-medium: reinició con el modelo anterior"   # agente o tú
+prama-agent feedback "fleet model agy-backend-2 gemini-4-neon-medium: reinició con el modelo anterior"   # agente o tú
 prama-agent feedback list                  # reportes abiertos (también en doctor, el menú y Telegram /reportes)
 prama-agent feedback show <id>             # reporte y contexto: versión, agente, modelo, estado, últimos eventos
 prama-agent feedback export <id> | gh issue create -R JSNN15/prama-agent -t "…" -F -

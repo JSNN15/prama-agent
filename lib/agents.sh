@@ -30,7 +30,8 @@ valid_model() { [[ "$1" =~ $MODEL_RE ]]; }
 #   AGENT_RESUME  1 = continue the previous conversation (restart in place)
 #   PRESET        preset name (see preset_load); its flags are appended
 #   BRIEF         an assistant's brief (who it helps, with what, what it may touch)
-AGENT_MODEL='' AGENT_EFFORT='' AGENT_SID='' AGENT_RESUME=0 PRESET='' BRIEF=''
+#   AGENT_ROLE    the session's role: a reader's plan mode is its read-only guard (see below)
+AGENT_MODEL='' AGENT_EFFORT='' AGENT_SID='' AGENT_RESUME=0 PRESET='' BRIEF='' AGENT_ROLE=''
 [ -n "${PASS+x}" ] || PASS=()
 
 # compose_session_cmd <session> → rebuilds CMD for an existing session from its saved spec
@@ -52,7 +53,7 @@ compose_session_cmd() {
   # claude: a conversation that never got a message has no transcript yet, so there is nothing to
   # resume: restart it fresh with the same id.
   [ "$agent" = claude ] && [ -n "$AGENT_SID" ] && ! claude_conversation_exists "$AGENT_SID" && AGENT_RESUME=0
-  PROFILE=$profile build_agent_command "$agent" "$perm" "$remote" "$s" "$role_prompt" ${PASS[@]+"${PASS[@]}"}
+  AGENT_ROLE=$role PROFILE=$profile build_agent_command "$agent" "$perm" "$remote" "$s" "$role_prompt" ${PASS[@]+"${PASS[@]}"}
   COMPOSED_ROLE_PROMPT=$role_prompt
 }
 
@@ -95,7 +96,11 @@ build_agent_command() {
       if [ "$agent" = claude ] && ! _pass_has "--permission-mode" "$@"; then CMD+=(--permission-mode default); fi ;;
     plan|readonly)
       case "$agent" in
-        claude) CMD+=(--permission-mode plan) ;;
+        # A reader's plan mode is its read-only guard, not a step before coding: without ExitPlanMode
+        # it cannot stop at "Would you like to proceed?", a dialog nobody answers where Enter means
+        # "Yes, and use auto mode" (with = so it takes one value and swallows no argument after it).
+        claude) CMD+=(--permission-mode plan)
+                if [ "${AGENT_ROLE:-}" = reader ]; then CMD+=(--disallowedTools=ExitPlanMode); fi ;;
         agy)    CMD+=(--mode plan) ;;
       esac ;;
   esac
@@ -540,7 +545,7 @@ launch_agent() {
     sid=$restore_sid
     if [ "$agent" != claude ] || claude_conversation_exists "$sid"; then resume=1; fi
   fi
-  AGENT_SID=$sid AGENT_RESUME=$resume PROFILE=$profile \
+  AGENT_SID=$sid AGENT_RESUME=$resume AGENT_ROLE=$role PROFILE=$profile \
     build_agent_command "$agent" "$perm" "$remote" "$name" "$role_prompt" ${PASS[@]+"${PASS[@]}"}
 
   # Only non-secret env goes on the tmux command line; provider tokens are applied by the

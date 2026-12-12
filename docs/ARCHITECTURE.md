@@ -206,8 +206,12 @@ The TUI reads core's process tables (`PS_COMM`, `PS_CHILDREN`, `PS_CPU`, `PS_RSS
   pipeline; `mode` ∈ `attach | return | bg | porcelain`. Returns non-zero with a stderr message on failure.
 - `internal_runner <session> <dir> <profile> <oneshot> <role> <interval> <perm> -- <CMD…>` — pane supervisor.
   When `RESTART_REQ=1`, it rebuilds the command with `compose_session_cmd` (spec + `--resume <id>`) and
-  relaunches in the same pane.
-- `build_agent_command` reads `AGENT_MODEL AGENT_EFFORT AGENT_SID AGENT_RESUME PRESET`;
+  relaunches in the same pane. It waits for the agent with `wait` (`_runner_run`), because bash runs a
+  trap only after a foreground command ends and a lost terminal signals only the pane's leader: on
+  HUP/TERM `_runner_hangup` ends the agent (TERM to the pane's group, KILL after 5 s), so an agent never
+  outlives its pane, whoever closed it. Ctrl+C belongs to the agent while it runs.
+- `build_agent_command` reads `AGENT_MODEL AGENT_EFFORT AGENT_SID AGENT_RESUME AGENT_ROLE PRESET` (a claude
+  reader gets `--disallowedTools=ExitPlanMode`: its plan mode is a guard, not a step);
   `agent_runtime_env` exports per-agent env inside the pane (opencode: `OPENCODE_CONFIG_CONTENT`, API keys).
 - `preset_load` / `preset_find` / `preset_names` / `preset_apply_defaults` — presets (`KEY=value`, never sourced).
 - `subcmd_bus`, `subcmd_swarm`, `subcmd_cockpit` / `cockpit_ensure <zone> [focus]`, `nav_main`, `subcmd_telegram`.

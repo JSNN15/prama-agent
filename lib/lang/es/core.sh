@@ -8,4 +8,5 @@ I18N+=(
   ['AGENTS']='AGENTES'
   [' agents · ↵ go · Esc close ']=' agentes · ↵ ir · Esc cerrar '
   ['%s agents · %s cockpit']='%s agentes · %s cockpit'
+  ['%s agents · %s cockpit · Ctrl+b ? keys']='%s agentes · %s cockpit · Ctrl+b ? teclas'
 )
