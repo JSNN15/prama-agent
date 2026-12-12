@@ -348,10 +348,83 @@ _watch_coordinators() {
 _watch_alert() {
   local s=$1 text=$2 c
   while IFS= read -r c; do
-    deliver_to_session "$c" "$text" || true
+    _watch_note "$c" "$text"
   done < <(_watch_coordinators "$s")
   declare -F telegram_notify >/dev/null && telegram_notify "$text" alert "$s"
   return 0
+}
+
+# _watch_note <session> <text> — the watchdog's news for an agent. At its prompt it gets it now; busy, the
+# notes wait in one digest and arrive together when it is free (one turn, not one per note; the same
+# note twice is kept once).
+_watch_note() {
+  local s=$1 text=${2//$'\n'/ } f
+  # Typed now only if it can be (deliver_to_session would also queue it: then it would come twice).
+  if [ "${W_PREV[$s]:-READY}" = READY ] && bus_can_inject "$s" && tmx_send "$s" "$text"; then return 0; fi
+  _slug "$s"; f="$PRAMA_BUS_DIR/digest/$_S"
+  mkdir -p "$PRAMA_BUS_DIR/digest" 2>/dev/null
+  [ -f "$f" ] && grep -qxF -- "$text" "$f" 2>/dev/null && return 0
+  printf '%s\n' "${text:0:600}" >> "$f"
+  # Days blocked do not make one huge paste: the newest notes win.
+  if (( $(grep -c . "$f") > ${PRAMA_DIGEST_MAX:-12} )); then
+    tail -n "${PRAMA_DIGEST_MAX:-12}" "$f" > "$f.tmp.$$" && mv -f "$f.tmp.$$" "$f"
+  fi
+}
+
+# _watch_digest_flush <session> → 0 when it typed the waiting notes (the agent is READY).
+_watch_digest_flush() {
+  local s=$1 f n msg line
+  _slug "$s"; f="$PRAMA_BUS_DIR/digest/$_S"
+  [ -s "$f" ] || return 1
+  n=$(grep -c . "$f")
+  if (( n == 1 )); then msg=$(head -n 1 "$f")
+  else
+    _tv msg '[PRAMA] While you worked (%d notes):' "$n"
+    while IFS= read -r line; do msg+=" • $line"; done < "$f"
+  fi
+  tmx_send "$s" "$msg" || return 1
+  rm -f "$f"
+  return 0
+}
+
+# A block or a stop is told to coordinators (and Telegram) only once it has lasted PRAMA_ALERT_GRACE
+# seconds (90): most server errors and limit blips clear by themselves within a minute, and an agent
+# closed on purpose is gone before then. An agent that keeps falling back (blocked, working a few
+# seconds, blocked again) counts from the first time, until it has been well for a whole grace period.
+# The same problem is not told again for PRAMA_ALERT_REPEAT seconds (30 min). Each alert typed into a
+# coordinator costs it a turn. A single pass from the command line tells at once.
+_watch_alert_later() {
+  local s=$1 key=$2 msg=$3 grace=${PRAMA_ALERT_GRACE:-90} since
+  [[ "$grace" =~ ^[0-9]+$ ]] || grace=90
+  if (( grace == 0 || ${W_ONE_SHOT:-0} )); then _watch_alert "$s" "$msg"; W_TOLD[$s]=1; return 0; fi
+  local now=${EPOCHSECONDS:-$(date +%s)} p seen
+  p=${W_PEND[$s]:-}; since=${p%%|*}; p=${p#*|}; seen=${p%%|*}
+  # A problem last seen more than a grace period ago (the agent was well meanwhile) starts over.
+  [[ "$since" =~ ^[0-9]+$ && "$seen" =~ ^[0-9]+$ ]] && (( now - seen <= grace )) || since=$now
+  W_PEND[$s]="$since|$now|$key|$msg"
+}
+_watch_alert_due() {
+  local s=$1 key=$2 p since pkey msg now last grace=${PRAMA_ALERT_GRACE:-90} repeat=${PRAMA_ALERT_REPEAT:-1800}
+  p=${W_PEND[$s]:-}
+  [ -n "$p" ] || return 0
+  [[ "$grace" =~ ^[0-9]+$ ]] || grace=90
+  [[ "$repeat" =~ ^[0-9]+$ ]] || repeat=1800
+  now=${EPOCHSECONDS:-$(date +%s)}
+  since=${p%%|*} p=${p#*|} p=${p#*|} pkey=${p%%|*} msg=${p#*|}
+  case $key in
+    BLOCKED*|STANDBY|DEAD) unset 'W_OKAT[$s]'; W_PEND[$s]="$since|$now|$pkey|$msg" ;;
+    *) # Well again: the problem is forgotten once it stays away a whole grace period.
+       [ -n "${W_OKAT[$s]:-}" ] || W_OKAT[$s]=$now
+       (( now - W_OKAT[$s] >= grace )) && unset 'W_PEND[$s]' 'W_OKAT[$s]'
+       return 0 ;;
+  esac
+  (( now - since >= grace )) || return 0
+  unset 'W_PEND[$s]'
+  last=${W_LAST[$s]:-}
+  if [ -n "$last" ] && [ "${last%%|*}" = "$pkey" ] && (( now - ${last#*|} < repeat )); then return 0; fi
+  W_LAST[$s]="$pkey|$now"
+  W_TOLD[$s]=1
+  _watch_alert "$s" "$msg"
 }
 
 _watch_log() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*"; }
@@ -391,6 +464,20 @@ _watch_quiet() {
   # mark's own second must not go unseen.
   [[ "$W_BEAT" -nt "$f.env" && "$W_BEAT" -nt "$f.health" && "$W_BEAT" -nt "$f.quota" ]] || return 1
   for q in "$PRAMA_BUS_DIR/inbox/$_S/new/"*.task; do [ -e "$q" ] && return 1; done
+  [ -s "$PRAMA_BUS_DIR/digest/$_S" ] && return 1   # notes waiting for it
+  return 0
+}
+
+# Every state the pass knows (seen now, or unchanged since: a quiet session keeps its last one) goes to
+# one small file, so the picker, status and the menu can show the fleet without reading every screen.
+# Display only: nothing that types into a session trusts it (bus_can_inject reads the screen itself).
+_watch_publish_states() {
+  local f="$PRAMA_BUS_DIR/states.view" tmp s
+  tmp="$f.tmp.$$"
+  {
+    printf 'TS=%s\n' "${EPOCHSECONDS:-$(date +%s)}"
+    for s in "${!W_PREV[@]}"; do printf '%s=%s\n' "$s" "${W_PREV[$s]%%:*}"; done
+  } > "$tmp" 2>/dev/null && mv -f "$tmp" "$f" 2>/dev/null || rm -f "$tmp" 2>/dev/null
   return 0
 }
 
@@ -402,6 +489,10 @@ watchdog_tick() {
   declare -p W_WAIT >/dev/null 2>&1 || declare -gA W_WAIT=()
   declare -p W_ATTN >/dev/null 2>&1 || declare -gA W_ATTN=()
   declare -p W_ACT >/dev/null 2>&1 || declare -gA W_ACT=()
+  declare -p W_PEND >/dev/null 2>&1 || declare -gA W_PEND=()
+  declare -p W_TOLD >/dev/null 2>&1 || declare -gA W_TOLD=()
+  declare -p W_OKAT >/dev/null 2>&1 || declare -gA W_OKAT=()
+  declare -p W_LAST >/dev/null 2>&1 || declare -gA W_LAST=()
   # Every PRAMA_WATCH_FULL passes (5 min) everyone is looked at, whatever they seem to be doing. A single
   # pass from the command line always is, and must not touch the running watchdog's marks.
   local every=${PRAMA_WATCH_FULL:-60}
@@ -451,28 +542,33 @@ watchdog_tick() {
           fi
           _tv msg "[PRAMA ALERT] '%s' is BLOCKED (%s): %s. Its tasks stay queued. Options: 'prama-agent fleet restart %s', 'prama-agent fleet model %s <model>', reassign with 'prama-agent bus assign', or tell the operator if it needs a manual login." \
             "$s" "$reason" "${detail:0:160}" "$s" "$s"
-          _watch_alert "$s" "$msg" ;;
+          _watch_alert_later "$s" "$key" "$msg" ;;
         STANDBY|DEAD)
           if [ -n "$prev" ]; then
             _tv msg '■ %s stopped (%s)' "$s" "$st"; _watch_log "$msg"
             bus_event stopped watchdog "$s" "$st"
             _tv msg "[PRAMA ALERT] '%s' stopped (%s). Relaunch it with 'prama-agent fleet restart %s' or close it with 'prama-agent fleet kill %s'." \
               "$s" "$st" "$s" "$s"
-            _watch_alert "$s" "$msg"
+            _watch_alert_later "$s" "$key" "$msg"
           fi ;;
         READY|WORKING)
           if [[ "$prev" == BLOCKED* || "$prev" == STANDBY || "$prev" == DEAD ]]; then
             _tv msg '✔ %s recovered (%s)' "$s" "$st"; _watch_log "$msg"
             bus_event recovered watchdog "$s" "$st"
-            _tv msg "[PRAMA] '%s' recovered and is %s." "$s" "$st"
-            _watch_alert "$s" "$msg"
+            # Told only to whoever heard about the problem: a blip nobody was told of needs no news.
+            if [ -n "${W_TOLD[$s]:-}" ]; then
+              _tv msg "[PRAMA] '%s' recovered and is %s." "$s" "$st"
+              _watch_alert "$s" "$msg"
+            fi
           fi ;;
       esac
       # Whatever the watchdog saw meanwhile, a limit that was holding this agent is settled now.
       case $st in READY|WORKING) _watch_limit_over "$s" "$st" ;; esac
       W_PREV[$s]=$key
       W_READY[$s]=0
+      case $st in BLOCKED|STANDBY|DEAD) ;; *) unset 'W_TOLD[$s]' ;; esac
     fi
+    _watch_alert_due "$s" "$key"
     # The numbers can arrive after the block.
     [ "$key" != BLOCKED:limit ] || _watch_limit_until "$s" >/dev/null
     case $st in
@@ -514,7 +610,10 @@ watchdog_tick() {
         state_set "$s" SENT_TS=   # submitted, or not prama's to submit any more
       fi
       W_READY[$s]=$(( ${W_READY[$s]:-0} + 1 ))
-      if (( W_READY[$s] >= 2 )) && (( $(queue_len "$s") > 0 )) && ! bus_operator_engaged "$s"; then
+      if (( W_READY[$s] >= 2 )) && ! bus_operator_engaged "$s" && _watch_digest_flush "$s"; then
+        _tv msg '→ %s: watchdog notes delivered' "$s"; _watch_log "$msg"
+        W_READY[$s]=0
+      elif (( W_READY[$s] >= 2 )) && (( $(queue_len "$s") > 0 )) && ! bus_operator_engaged "$s"; then
         local task
         if task=$(queue_pop "$s"); then
           [[ "$task" == \[* ]] || _tv task '[QUEUED TASK]: %s' "$task"
@@ -536,12 +635,16 @@ watchdog_tick() {
   W_LISTED=$listed
 
   for s in "${!W_PREV[@]}"; do
-    [ -n "${seen[$s]:-}" ] || unset 'W_PREV[$s]' 'W_READY[$s]' 'W_ACT[$s]'
+    [ -n "${seen[$s]:-}" ] || unset 'W_PREV[$s]' 'W_READY[$s]' 'W_ACT[$s]' 'W_PEND[$s]' 'W_TOLD[$s]' 'W_OKAT[$s]' 'W_LAST[$s]'
   done
   _watch_attention ${attn[@]+"${attn[@]}"}
+  (( ${W_ONE_SHOT:-0} )) || _watch_publish_states
   # A session ending changes the list; the rest of the time there is little new on disk to read. Each minute
   # anyway: one that came and went between two passes, or a call to tmux that failed.
-  if (( full || W_PASS % 12 == 0 )) || [ "$names" != "${W_NAMES- }" ]; then _watch_closed; fi
+  if (( full || W_PASS % 12 == 0 )) || [ "$names" != "${W_NAMES- }" ]; then
+    _watch_closed
+    declare -F cockpit_publish_viewers >/dev/null && cockpit_publish_viewers   # a cockpit closed meanwhile
+  fi
   W_NAMES=$names
   # The assistant the status bar calls the operator to: gone, or already found by them.
   if [ -n "$wa" ]; then
@@ -681,15 +784,26 @@ _watch_plans() {
   local now=${EPOCHSECONDS:-$(date +%s)} c line
   (( now - ${W_PLAN_AT:-0} >= 60 )) || return 0
   W_PLAN_AT=$now
+  local -a lines=()
+  local msg
   while IFS= read -r c; do
     [ "$(session_role "$c")" = coordinator ] || continue
+    lines=()
     while IFS= read -r line; do
-      [ -n "$line" ] || continue
-      deliver_to_session "$c" "$line" || true
-      declare -F telegram_notify >/dev/null && telegram_notify "📋 $(team_label "$c")
-${line#\[PRAMA\] }" team "$c"
-      _watch_log "$c: $line"
+      [ -n "$line" ] && lines+=("$line")
+      [ -n "$line" ] && _watch_log "$c: $line"
     done < <( plan_alerts "$c" 2>/dev/null )
+    (( ${#lines[@]} )) || continue
+    # All of a pass's notes in one message: one turn for the coordinator, not one per task.
+    if (( ${#lines[@]} == 1 )); then msg=${lines[0]}
+    else
+      _tv msg '[PRAMA] Plan, %d notes:' "${#lines[@]}"
+      for line in "${lines[@]}"; do msg+=" • ${line#\[PRAMA\] Plan: }"; done
+    fi
+    _watch_note "$c" "$msg"
+    bus_event plan watchdog "$c" "$msg"
+    declare -F telegram_notify >/dev/null && telegram_notify "📋 $(team_label "$c")
+${msg#\[PRAMA\] }" team "$c"
   done < <(prama_sessions)
 }
 
@@ -712,13 +826,31 @@ _watch_quota_collect() {
   done
 }
 
+_watch_quota_seen_load() {
+  (( ${W_QSEEN_LOADED:-0} )) && return 0
+  W_QSEEN_LOADED=1
+  local f="$PRAMA_BUS_DIR/quota.alerted" k v
+  [ -f "$f" ] || return 0
+  while IFS='=' read -r k v; do [ -n "$k" ] && [ -n "$v" ] && W_QALERTED[$k]=$v; done < "$f"
+}
+_watch_quota_seen_save() {
+  local f="$PRAMA_BUS_DIR/quota.alerted" k
+  { for k in "${!W_QALERTED[@]}"; do printf '%s=%s\n' "$k" "${W_QALERTED[$k]}"; done; } > "$f.tmp.$$" 2>/dev/null \
+    && mv -f "$f.tmp.$$" "$f" 2>/dev/null || rm -f "$f.tmp.$$" 2>/dev/null
+  return 0
+}
+
 _watch_quota_alerts() {
   local key pct s reset warn=${PRAMA_QUOTA_WARN:-90} label msg
   for key in "${!W_QGROUP[@]}"; do
     IFS='|' read -r pct s reset <<< "${W_QGROUP[$key]}"
     if (( pct >= warn )); then
-      if [ -z "${W_QALERTED[$key]:-}" ]; then
-        W_QALERTED[$key]=1
+      # Once per account and window: the reset time names the window, and it is kept on disk so a
+      # dip below the line or a watchdog restart does not tell the coordinators again.
+      _watch_quota_seen_load
+      if [ -z "${W_QALERTED[$key]:-}" ] || { [ -n "$reset" ] && [ "${W_QALERTED[$key]}" != "$reset" ]; }; then
+        W_QALERTED[$key]=${reset:-1}
+        _watch_quota_seen_save
         label=${key%%:*}; label=${label%/default}
         _tv msg '◔ quota %s %s at %s%%' "$label" "${key##*:}" "$pct"; _watch_log "$msg"
         bus_event quota watchdog "$s" "$label ${key##*:} $pct%"
@@ -727,15 +859,16 @@ _watch_quota_alerts() {
         _watch_alert "$s" "$msg"
       fi
     # Only a full pass has everyone's numbers: the account's highest could be an idle agent's.
-    elif (( ${W_FULL:-1} )); then
-      unset 'W_QALERTED[$key]'
+    elif (( ${W_FULL:-1} )) && [ "${W_QALERTED[$key]:-}" = 1 ]; then
+      unset 'W_QALERTED[$key]'   # no reset time known: the old rule (told again after a dip)
+      _watch_quota_seen_save
     fi
   done
   W_QGROUP=()
 }
 
 watchdog_loop() {
-  declare -gA W_PREV=() W_READY=() W_QGROUP=() W_QALERTED=() W_WAIT=() W_ATTN=() W_ACT=()
+  declare -gA W_PREV=() W_READY=() W_QGROUP=() W_QALERTED=() W_WAIT=() W_ATTN=() W_ACT=() W_PEND=() W_TOLD=() W_OKAT=() W_LAST=()
   local interval=${PRAMA_WATCH_INTERVAL:-5} msg
   [[ "$interval" =~ ^[0-9]+$ ]] && (( interval > 0 )) || interval=5
   tmx select-pane -t "=$(watchdog_session):" -T "watchdog" 2>/dev/null || true

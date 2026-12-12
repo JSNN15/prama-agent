@@ -21,13 +21,13 @@ sync_bus_state() { state_gc 2>/dev/null || true; }
 
 # ── Small helpers ───────────────────────────────────────────────────────────
 # _bus_cell <text-with-ansi> <width> → text padded/truncated to exactly <width> columns.
+# (No subshells inside: it runs several times per row of every listing.)
 _bus_cell() {
-  local text=$1 width=$2 plain vw
-  plain=$(strip_ansi "$text")
-  vw=$(str_width "$plain")
+  local text=$1 width=$2 vw
+  ui_strip "$text"; ui_width "$UI_S"; vw=$UI_W
   if (( vw > width )); then
-    text=$(truncate_cols "${plain:0:$(( width * 2 ))}" "$width")
-    vw=$(str_width "$text")
+    ui_trunc "${UI_S:0:$(( width * 2 ))}" "$width"
+    text=$UI_S vw=$UI_W
   fi
   printf '%s%s%*s' "$text" "$C_OFF" $(( width - vw )) ''
 }
@@ -314,11 +314,12 @@ _bus_status() {
   box_sep "$bc"
 
   local s count=0 skipped=0 role st q dir line
+  snapshot_procs; state_view_load
   while IFS= read -r s; do
     if ! valid_session_name "$s"; then (( skipped++ )); continue; fi
     (( count++ ))
     role=$(session_role "$s")
-    st=$(bus_session_state "$s")
+    st=$(session_state_view "$s")
     q=$(queue_len "$s")
     dir=$(state_get "$s" TARGET_DIR)
     [ -n "$dir" ] || dir=$(tmx display-message -p -t "=$s:" '#{pane_current_path}' 2>/dev/null)

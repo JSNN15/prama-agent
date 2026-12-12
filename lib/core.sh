@@ -547,12 +547,12 @@ tmux_at_least() {
 }
 
 # Writes the managed tmux config for the prama server (never ~/.tmux.conf) and reloads it.
-TMUX_CONF_VERSION="prama-agent-managed-v6.13.0"
+TMUX_CONF_VERSION="prama-agent-managed-v6.17.0"
 ensure_tmux_conf() {
   local force=${1:-0}
   # The theme and the language are part of the generated file: changing either regenerates it.
   # So are the keys, the compact width and prama's own path (the bindings call it back).
-  local style="# style: theme=${UI_THEME:-midnight} lang=${PRAMA_UI_LANG:-en} keys=$PRAMA_MENU_KEY,$PRAMA_NAV_KEY,$PRAMA_COCKPIT_KEY,$PRAMA_ASSIST_KEY cols=${PRAMA_COMPACT_COLS:-100} self=${SELF_PATH:-prama-agent}"
+  local style="# style: theme=${UI_THEME:-midnight} lang=${PRAMA_UI_LANG:-en} keys=$PRAMA_MENU_KEY,$PRAMA_NAV_KEY,$PRAMA_COCKPIT_KEY,$PRAMA_ASSIST_KEY,${PRAMA_JUMP_KEYS:-1} cols=${PRAMA_COMPACT_COLS:-100} self=${SELF_PATH:-prama-agent}"
   if (( force )) || [ ! -f "$PRAMA_TMUX_CONF" ] || ! grep -q "$TMUX_CONF_VERSION" "$PRAMA_TMUX_CONF" 2>/dev/null \
      || ! grep -qxF "$style" "$PRAMA_TMUX_CONF" 2>/dev/null \
      || ! grep -q "bind -n $PRAMA_MENU_KEY " "$PRAMA_TMUX_CONF" 2>/dev/null; then
@@ -560,8 +560,9 @@ ensure_tmux_conf() {
     local A=${TH_ACCENT:-#38bdf8} H=${TH_HEAD:-#0f172a} T=${TH_TEXT:-#e2e8f0} B=${TH_BADGE:-#1e293b}
     local BD=${TH_BORDER:-#334155} M=${TH_MUTED:-#64748b} OK=${TH_OK:-#34d399} SEL=${TH_SEL:-#1e3a5f} SF=${TH_SELFG:-#f0f9ff}
     local WARN=${TH_WARN:-#fbbf24}
-    local l_agents l_nav
-    _tv l_agents 'AGENTS'; _tv l_nav '%s agents · %s cockpit' "$PRAMA_NAV_KEY" "$PRAMA_COCKPIT_KEY"
+    local l_agents l_nav k_menu k_nav k_cockpit
+    k_menu=${PRAMA_MENU_KEY//M-/Alt+} k_nav=${PRAMA_NAV_KEY//M-/Alt+} k_cockpit=${PRAMA_COCKPIT_KEY//M-/Alt+}
+    _tv l_agents 'AGENTS'; _tv l_nav '%s agents · %s cockpit · Ctrl+b ? keys' "$k_nav" "$k_cockpit"
     # Key bindings call back into prama with this server's socket and state (tmux does not
     # pass the client's environment to run-shell / display-popup).
     printf -v nav 'env PRAMA_TMUX_SOCKET=%q PRAMA_STATE_HOME=%q %q --internal-nav' \
@@ -571,7 +572,8 @@ ensure_tmux_conf() {
     local right_full="#[fg=$M]#{session_name} #[fg=$OK]● #[fg=$T]%H:%M "
     status_right=$right_full
     if tmux_at_least 3 3; then
-      left_btns="#[range=user|menu]#[bg=$A,fg=$H,bold] ◂ MENU #[norange]#[range=user|agents]#[bg=$B,fg=$T] ☰ $l_agents #[norange]#[range=user|cockpit]#[bg=$BD,fg=$T] ▦ COCKPIT #[norange]#[default] "
+      # Each button names its key: nobody has to remember them.
+      left_btns="#[range=user|menu]#[bg=$A,fg=$H,bold] ◂ MENU #[nobold]$k_menu #[norange]#[range=user|agents]#[bg=$B,fg=$T] ☰ $l_agents #[fg=$M]$k_nav #[norange]#[range=user|cockpit]#[bg=$BD,fg=$T] ▦ COCKPIT #[fg=$M]$k_cockpit #[norange]#[range=user|help]#[bg=$B,fg=$T] ? #[norange]#[default] "
       # Phones: wide tap targets, icons only, plus previous / next agent.
       local left_compact="#[range=user|menu]#[bg=$A,fg=$H,bold]  ◂  #[norange]#[range=user|prev]#[bg=$B,fg=$T]  ◀  #[norange]#[range=user|agents]#[bg=$BD,fg=$T]  ☰  #[norange]#[range=user|next]#[bg=$B,fg=$T]  ▶  #[norange]#[range=user|cockpit]#[bg=$BD,fg=$T]  ▦  #[norange]#[default] "
       narrow="#{e|<:#{client_width},${PRAMA_COMPACT_COLS:-100}}"
@@ -581,9 +583,11 @@ ensure_tmux_conf() {
       left_btns="#[bg=$A,fg=$H,bold] ◂ MENU #[bg=$B,fg=$T] $l_nav #[default] "
       left_btns=${left_btns//,/#,}
     fi
-    # Cockpit panes are nested clients (TERM tmux*): they get a bare status line, the buttons
-    # belong to the outer client only.
-    status_left="#{?#{m:tmux*,#{client_termname}},,$left_btns}"
+    # Cockpit panes are nested clients of this server: they get a bare status line, the buttons
+    # belong to the outer client only. They are told apart by their terminal (published by
+    # cockpit_ensure), not by TERM: prama run inside the user's own tmux has TERM tmux* too.
+    local viewer="#{m:* #{client_tty} *,#{@prama_viewer_ttys}}"
+    status_left="#{?$viewer,,$left_btns}"
     # What only the operator can move, published by the watchdog: "▲ 2 <first>" ("▲2" on a phone).
     # An assistant waiting for them: "★ <name>". A tap or the key jumps to it.
     local assist_btn attn_btn short
@@ -596,7 +600,7 @@ ensure_tmux_conf() {
       attn_btn="#[bg=$WARN#,fg=$H#,bold]$attn_wide#[default] "
       assist_btn="#[bg=$OK#,fg=$H#,bold] ★ #{=|14|…:${short}@prama_assist}} #[default] "
     fi
-    status_left+="#{?#{m:tmux*,#{client_termname}},,#{?#{@prama_attention},$attn_btn,}#{?#{@prama_assist},$assist_btn,}}"
+    status_left+="#{?$viewer,,#{?#{@prama_attention},$attn_btn,}#{?#{@prama_assist},$assist_btn,}}"
     # In a hook, #{client_name} can be another client (the cockpit's nested viewers): use the
     # client that fired it (#{hook_client}, tmux ≥ 3.3); fit re-checks its session and width.
     local fit_hooks=''
@@ -618,6 +622,14 @@ set-hook -g client-session-changed { $fit }"
       printf -v user_shell 'exec %q -l' "$user_shell"
       shells+=$'\n'"set -g default-command \"${user_shell//\"/\\\"}\""
     fi
+    local jump_keys='' i
+    for i in 1 2 3 4 5 6 7 8 9; do
+      if [ "${PRAMA_JUMP_KEYS:-1}" != 0 ]; then
+        jump_keys+="bind -n M-$i run-shell -b \"$nav jump '#{client_name}' '#{session_name}' $i\""$'\n'
+      else
+        jump_keys+="unbind -n M-$i"$'\n'   # a running server keeps old bindings on source-file
+      fi
+    done
     cat > "$tmp" <<EOF
 # $TMUX_CONF_VERSION — generated, do not edit (regenerated by 'prama-agent doctor')
 $style
@@ -667,9 +679,20 @@ set-environment -gu CLAUDE_CODE_MESSAGING_TOKEN
 
 # Navigation (works inside agents and the cockpit; the agent keeps running):
 #   $PRAMA_MENU_KEY menu · $PRAMA_NAV_KEY agent picker · $PRAMA_COCKPIT_KEY team cockpit ⇄ agent · $PRAMA_ASSIST_KEY what needs you
+#   Alt+1…9 agent N · prefix Space: every action in a menu (no Alt needed) · prefix ?: the shortcuts
 #   prefix n / p: next / previous agent · prefix z: zoom the focused cockpit pane
 bind -n $PRAMA_MENU_KEY detach-client
 bind m detach-client
+bind Space run-shell -b "$nav menu '#{client_name}' '#{session_name}'"
+bind ? run-shell -b "$nav help '#{client_name}'"
+$jump_keys
+# Right click: prama's menu (tmux's own offers Kill and Respawn, which would lose the agent's
+# conversation). An application that asked for the mouse still gets its click.
+bind -n MouseDown3Pane if-shell -F '#{mouse_any_flag}' { send-keys -M } { run-shell -b "$nav menu '#{client_name}' '#{session_name}'" }
+bind -n MouseDown3Status run-shell -b "$nav menu '#{client_name}' '#{session_name}'"
+bind -n MouseDown3StatusLeft run-shell -b "$nav menu '#{client_name}' '#{session_name}'"
+unbind -n M-MouseDown3Pane
+bind -n MouseDown3StatusRight run-shell -b "$nav menu '#{client_name}' '#{session_name}'"
 # (display-popup does not expand #{client_name} in its command: run-shell does, then opens the popup)
 bind -n $PRAMA_NAV_KEY run-shell -b "$nav click '#{client_name}' '#{session_name}' agents"
 bind -n $PRAMA_COCKPIT_KEY run-shell -b "$nav cockpit '#{client_name}' '#{session_name}'"
@@ -742,6 +765,7 @@ state_remove() {
   f=$(state_file "$1")
   session_archive "$1" "${2:-}"
   rm -f "$f" "${f%.env}".{args,health,quota,sl,prompt.md,brief} "$f.lock" "$f.send.lock" "${f%.env}.health.lock" "${f%.env}.quota.lock" 2>/dev/null || true
+  _slug "$1"; rm -f "$PRAMA_BUS_DIR/digest/$_S" 2>/dev/null || true
 }
 
 # state_set <session> KEY=VALUE...   (merge: replaces only the given keys, atomic, serialized)
@@ -861,10 +885,13 @@ session_archive() {
 # reason yet means nothing recorded how it ended (a reboot, a killed server): it vanished.
 closed_rows() {
   local d s ts
+  local -A live=()
+  # One list of the running sessions, not a has-session per saved one (up to PRAMA_CLOSED_KEEP).
+  while IFS= read -r s; do [ -n "$s" ] && live[$s]=1; done < <(tmx list-sessions -F '#{session_name}' 2>/dev/null)
   for d in "$PRAMA_BUS_DIR"/closed/*/; do
     [ -f "${d}spec.env" ] || continue
     s=${d%/}; s=${s##*/}
-    tmx_has "$s" && continue
+    [ -n "${live[$s]:-}" ] && continue
     ts=$(_kv_get "${d}meta" CLOSED_TS)
     [ -n "$ts" ] || ts=$(stat -c %Y "${d}spec.env" 2>/dev/null || printf 0)
     printf '%s|%s|%s\n' "$ts" "$s" "$(_kv_get "${d}meta" CLOSED vanished)"
@@ -974,6 +1001,12 @@ AGENT_BIN_RE='^(claude|agy|opencode)$'
 snapshot_procs() {
   local now=${EPOCHSECONDS:-$(date +%s)}
   (( now - PS_SNAP_AT < 2 )) && return 0
+  # A subshell ($(…)) cannot refresh its parent's cache: a new snapshot there is thrown away when it
+  # returns, so every agent in a loop paid a full ps of the host. Reuse the parent's while it is recent.
+  # Only display paths reuse it: the watchdog's own shell never fills this cache, so the screen and
+  # process checks behind what it types are always fresh. Keep it that way.
+  local ttl=${PRAMA_PS_SUBSHELL_TTL:-15}; [[ "$ttl" =~ ^[0-9]+$ ]] || ttl=15
+  (( BASH_SUBSHELL > 0 && PS_SNAP_AT > 0 && now - PS_SNAP_AT < ttl )) && return 0
   PS_COMM=() PS_CPU=() PS_RSS=() PS_ETIME=() PS_PPID=() PS_CHILDREN=() PS_TTY=()
   local pid ppid cpu rss etime tty comm
   while read -r pid ppid cpu rss etime tty comm; do
@@ -1032,6 +1065,33 @@ get_host_telemetry() {
   local pct=0
   (( mem_total > 0 )) && pct=$(( (mem_total - mem_avail) * 100 / mem_total ))
   printf '%s|%d|%d' "$l1" "$pct" "$(( (mem_total - mem_avail) / 1024 ))"
+}
+
+# ── States for display (published by the watchdog each pass) ───────────────
+# state_view_load fills ST_VIEW once per command when the watchdog's file is fresh; session_state_view
+# answers from it, or reads the screen. Never use it to decide whether to type into a session.
+declare -gA ST_VIEW=()
+ST_VIEW_AT=-1
+state_view_load() {
+  (( ST_VIEW_AT >= 0 )) && return 0
+  ST_VIEW=() ST_VIEW_AT=0
+  local f="$PRAMA_BUS_DIR/states.view" k v ts=0 now
+  [ -f "$f" ] || return 0
+  now=${EPOCHSECONDS:-$(date +%s)}
+  while IFS='=' read -r k v; do
+    [ -n "$k" ] || continue
+    if [ "$k" = TS ]; then ts=$v; continue; fi
+    [[ "$v" =~ ^[A-Z]+$ ]] && ST_VIEW[$k]=$v
+  done < "$f"
+  [[ "$ts" =~ ^[0-9]+$ ]] || ts=0
+  # Two missed passes and it is no longer the fleet's picture.
+  local ttl=${PRAMA_STATE_VIEW_TTL:-15}; [[ "$ttl" =~ ^[0-9]+$ ]] || ttl=15
+  if (( now - ts > ttl )); then ST_VIEW=(); return 0; fi
+  ST_VIEW_AT=$ts
+}
+session_state_view() {
+  state_view_load
+  if [ -n "${ST_VIEW[$1]:-}" ]; then printf '%s' "${ST_VIEW[$1]}"; else bus_session_state "$1"; fi
 }
 
 # Classifies what a session is doing from its last screen lines. Prints a STATE word:
@@ -1145,6 +1205,9 @@ screen_block_reason() {
     [ -z "$only" ] || [[ "$reason" =~ ^($only)$ ]] || continue
     for line in "${lines[@]}"; do
       low=${line,,}
+      # Notices that do not stop the agent: Claude Code's "run /login to restore Remote Control"
+      # (only the phone link is lost; the agent keeps working, it was reported blocked for days).
+      [[ "$low" == *"restore remote control"* ]] && continue
       if [[ "$low" =~ $pats ]]; then
         line=${line#"${line%%[![:space:]│|>]*}"}
         printf '%s|%s' "$reason" "${line:0:140}"

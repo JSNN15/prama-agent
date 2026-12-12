@@ -865,6 +865,10 @@ evc "$EW" e1; evp verify "$TE" --done >/dev/null; evc "$EW" e2
 assert_eq "Closing the worker does not make a changed task good again" "outdated" "$(evjq "$TE" .flags)"
 evm prama/e/claude --test true
 assert_eq "A merge by branch name, of a closed worker, records on its tasks" "merge checked" "$(evjq "$TE" '.proof + " " + .flags')"
+# The branch a closed worker left behind is older than what was checked on the base afterwards:
+# nothing moved (it used to read "changed after it was checked" forever, told hourly).
+evc "$EV" base-after; evp accept "$TE" "checked on main after the merge" >/dev/null
+assert_eq "A leftover branch behind a check on the base is not a change" "reviewed" "$(evjq "$TE" .flags)"
 assert_contains "The coordinator's prompt knows the three ways" "plan accept T3" "$(bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; source "'"$REPO_DIR"'/lib/roles.sh"; build_role_system_prompt coordinator s z')"
 "$BIN" swarm stop ev --team e >/dev/null 2>&1; "$BIN" stop --all -y >/dev/null 2>&1
 out=$(PRAMA_SESSION=ghost-session "$BIN" plan ev --team e accept "$TB" "sin coordinador" 2>&1); rc=$?
@@ -1822,6 +1826,67 @@ rm -f "$TGENV"
 sed -i '/^PRAMA_TELEGRAM=/d' "$XDG_CONFIG_HOME/prama-agent/config.env"
 out=$("$BIN" telegram alerts --porcelain 2>&1); rc=$?
 assert_true "A module read on first use works like one always loaded" "[ $rc -eq 0 ] && [ \"\$($BIN memory show alpha >/dev/null 2>&1; echo \$?)\" = 0 ] && [ \"\$($BIN lang >/dev/null 2>&1; echo \$?)\" = 0 ] && [ \"\$($BIN feedback list --json | jq -e 'type' >/dev/null; echo \$?)\" = 0 ] && [ \"\$($BIN fleet status --json | jq -e 'type' >/dev/null; echo \$?)\" = 0 ]"
+
+section "Fast paths, keys and fewer alerts (v6.17)"
+L='source "'"$REPO_DIR"'/lib/core.sh"; source "'"$REPO_DIR"'/lib/ui.sh"; source "'"$REPO_DIR"'/lib/swarm.sh"; source "'"$REPO_DIR"'/lib/health.sh"; prama_init >/dev/null 2>&1'
+out=$(bash -c "$L"'; snapshot_procs; ps() { echo CALLED; }; r=$(snapshot_procs; resolve_pane_agent_pid $$); echo "${r:+ok}"')
+assert_eq "A subshell reuses its parent's process snapshot (no ps per agent)" "ok" "$out"
+out=$(bash -c "$L"'; declare -gA W_PREV=([tp-a]=WORKING [tp-b]=BLOCKED:limit); _watch_publish_states; ST_VIEW_AT=-1; printf "%s %s " "$(session_state_view tp-a)" "$(session_state_view tp-b)"
+  sed -i "s/^TS=.*/TS=1/" "$PRAMA_BUS_DIR/states.view"; ST_VIEW_AT=-1; state_view_load; echo "${#ST_VIEW[@]}"')
+assert_eq "The watchdog publishes states for display; an old file is ignored" "WORKING BLOCKED 0" "$out"
+out=$(bash -c "$L"'; declare -gA W_PEND=() W_TOLD=(); W_ONE_SHOT=0; _watch_alert() { echo "ALERT $2"; }
+  PRAMA_ALERT_GRACE=1; _watch_alert_later s1 BLOCKED:limit "m1"; _watch_alert_due s1 BLOCKED:limit; echo "early:${W_TOLD[s1]:-no}"
+  sleep 1.2; _watch_alert_due s1 BLOCKED:limit
+  _watch_alert_later s2 BLOCKED:server_error "m2"; sleep 1.2; _watch_alert_due s2 READY; echo "s2:${W_TOLD[s2]:-no}"')
+assert_eq "A block is told only after the grace period, and a blip never" $'early:no\nALERT m1\ns2:no' "$out"
+out=$(bash -c "$L"'; declare -gA W_QGROUP=() W_QALERTED=(); _watch_alert() { echo "ALERT"; }
+  W_QGROUP[agy/default:7d]="100|s1|1999999999"; _watch_quota_alerts
+  W_QALERTED=(); W_QSEEN_LOADED=0; W_QGROUP[agy/default:7d]="100|s1|1999999999"; _watch_quota_alerts
+  W_QGROUP[agy/default:7d]="95|s1|2000000000"; _watch_quota_alerts' | grep '^ALERT')
+assert_eq "A quota warning is sent once per window, even after a watchdog restart" $'ALERT\nALERT' "$out"
+out=$(bash -c "$L"'; declare -gA W_PEND=() W_TOLD=() W_OKAT=() W_LAST=(); W_ONE_SHOT=0; _watch_alert() { echo "ALERT $2"; }
+  PRAMA_ALERT_GRACE=1; _watch_alert_later f BLOCKED:server_error "flap"; _watch_alert_due f BLOCKED:server_error
+  sleep 0.6; _watch_alert_due f WORKING; sleep 0.6; _watch_alert_later f BLOCKED:server_error "flap"; _watch_alert_due f BLOCKED:server_error
+  _watch_alert_later f BLOCKED:server_error "flap"; sleep 1.1; _watch_alert_due f BLOCKED:server_error; _watch_alert_due f BLOCKED:server_error')
+assert_eq "An agent that keeps falling back into a block is told, once" "ALERT flap" "$out"
+out=$(bash -c "$L"'; declare -gA W_PREV=([tp-d]=READY); bus_can_inject() { return 1; }; tmx_send() { echo TYPED; }
+  _watch_note tp-d "[PRAMA] x"; echo "queue=$(queue_len tp-d) digest=$(grep -c . "$PRAMA_BUS_DIR/digest/tp-d")"')
+assert_eq "A note that cannot be typed waits in the digest only (never twice)" "queue=0 digest=1" "$out"
+out=$(bash -c "$L"'; source "'"$REPO_DIR"'/lib/tui.sh"; TUI_VANISHED=1; S_NAME=(); TUI_FILTER=""; TUI_SEL_KEY=""; tui_hub_build_items; echo "${HUB_ITEMS[0]} ${TUI_ACTS[0]} ${#TUI_ACTS[@]}=$(( ${#HUB_ITEMS[@]} - HUB_NS ))"' 2>&1 | tail -1)
+assert_contains "The menu draws and runs the same actions when Restore is offered" "a:restore restore" "$out"
+out=$(bash -c "$L"'; declare -gA W_PREV=([tp-c]=WORKING); tmx_send() { printf "%s\n" "$2"; }
+  _watch_note tp-c "[PRAMA] one"; _watch_note tp-c "[PRAMA] two"; _watch_note tp-c "[PRAMA] one"
+  _watch_digest_flush tp-c; _watch_digest_flush tp-c || echo "empty"')
+assert_eq "Notes for a busy agent arrive together, once each" $'[PRAMA] Mientras trabajabas (2 notas): • [PRAMA] one • [PRAMA] two\nempty' "$out"
+out=$(bash -c "$L"'; source "'"$REPO_DIR"'/lib/plan.sh"; declare -gA W_PREV=(); prama_sessions() { echo tp-co; }; session_role() { echo coordinator; }
+  plan_alerts() { printf "%s\n" "[PRAMA] Plan: T1 a" "[PRAMA] Plan: T2 b"; }; bus_can_inject() { return 0; }; tmx_send() { printf "TYPED %s\n" "$2"; }; bus_event() { :; }
+  _watch_plans' | grep '^TYPED')
+assert_eq "A pass's plan notes are one message" "TYPED [PRAMA] Plan, 2 notas: • T1 a • T2 b" "$out"
+assert_eq "\"run /login to restore Remote Control\" does not block an agent" "none" \
+  "$(bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; screen_block_reason "$1" || echo none' _ "$(cat "$FX/claude-remote-control-login.txt")")"
+assert_contains "…a real login prompt still does" "login|" \
+  "$(bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; screen_block_reason "$1" || echo none' _ $'⏺ Done.\n  Please run /login to continue')"
+mock_ctl tp-k-alpha interactive; "$BIN" claude alpha --bg --name tp-k-alpha >/dev/null
+mock_ctl tp-k-beta interactive; "$BIN" claude alpha --bg --name tp-k-beta >/dev/null
+wait_for 5 "$P capture-pane -p -t '=tp-k-beta:' | grep -q MOCK_AGENT"
+assert_contains "A session by a unique part of its name" "MOCK_AGENT" "$("$BIN" logs bet 20 2>&1)"
+n=$("$BIN" sessions | grep -n '^tp-k-alpha$' >/dev/null; bash -c "$L"'; i=0; while IFS="|" read -r s _ _; do i=$((i+1)); [ "$s" = tp-k-alpha ] && echo $i; done < <(prama_team_order)')
+assert_contains "…by its number in the list" "MOCK_AGENT" "$("$BIN" logs "$n" 20 2>&1)"
+out=$("$BIN" logs tp-k 20 2>&1); rc=$?
+assert_true "…and an ambiguous one is refused, naming the candidates" "[ $rc -ne 0 ] && [[ \"\$out\" == *tp-k-alpha*tp-k-beta* || \"\$out\" == *tp-k-beta*tp-k-alpha* ]]"
+out=$(PRAMA_SESSION=tp-k-alpha "$BIN" logs bet 20 2>&1); rc=$?
+assert_true "Agents name sessions exactly (no guesses)" "[ $rc -ne 0 ]"
+conf=$(cat "$STATE/tmux.conf")
+assert_contains "Alt+1…9 go to an agent" "bind -n M-3 run-shell" "$conf"
+assert_contains "prefix Space opens a menu of every action" "bind Space run-shell" "$conf"
+assert_contains "prefix ? shows the shortcuts" "bind ? run-shell" "$conf"
+assert_contains "A right click opens prama's menu, not tmux's Kill/Respawn" "MouseDown3Pane if-shell -F '#{mouse_any_flag}'" "$conf"
+assert_not_contains "The bar is not hidden by TERM (prama inside the user's tmux)" "#{m:tmux*,#{client_termname}}" "$conf"
+"$BIN" cockpit alpha --no-attach >/dev/null 2>&1
+assert_true "Cockpit viewers are known by their terminal" "$P show-options -gv @prama_viewer_ttys | grep -q /dev/"
+out=$("$BIN" --internal-nav helptext < /dev/null 2>&1)
+assert_contains "The shortcuts popup lists Alt+1…9 and the no-Alt menu" "Ctrl+b Espacio" "$out"
+"$BIN" stop --all -y >/dev/null 2>&1
 
 section "UI engine"
 out=$(bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; source "'"$REPO_DIR"'/lib/ui.sh"; str_width "ab"; echo; str_width "🤝 ab"; echo; str_width "✦ x"')

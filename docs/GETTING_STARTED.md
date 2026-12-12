@@ -73,9 +73,9 @@ agent without losing its conversation:
 
 ```bash
 prama-agent claude backend --model sonnet                     # one agent
-prama-agent swarm backend --team docs --model opus --worker-model gemini-3.8-flash-high
+prama-agent swarm backend --team docs --model opus --worker-model gemini-4-carbon-medium
 prama-agent fleet models agy                                  # agy model ids (validated before use)
-prama-agent fleet model prama-agy-backend gemini-4-argon-medium      # same pane, same conversation
+prama-agent fleet model prama-agy-backend gemini-4-neon-medium      # same pane, same conversation
 ```
 
 Presets bundle an agent, a model, an effort level and a role (`--preset cheap`, `reviewer`, `architect`;

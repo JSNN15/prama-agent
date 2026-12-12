@@ -81,7 +81,7 @@ _fleet_restart_in_place() {
 
 _fleet_json_row() {
   local s=$1 st info reason='' detail='' model
-  st=$(bus_session_state "$s")
+  st=$(session_state_view "$s")
   if [ "$st" = BLOCKED ]; then info=$(session_block_info "$s"); reason=${info%%|*} detail=${info#*|}; fi
   model=$(health_get "$s" MODEL "$(state_get "$s" MODEL)")
   local team='' tc
@@ -114,6 +114,7 @@ _fleet_quota_json() {
 _fleet_status() {
   local json=0 s sep=''
   [ "${1:-}" = --json ] && json=1
+  snapshot_procs; state_view_load
   if (( json )); then
     printf '['
     while IFS= read -r s; do printf '%s' "$sep"; _fleet_json_row "$s"; sep=','; done < <(prama_sessions)
@@ -129,7 +130,7 @@ _fleet_status() {
   while IFS='|' read -r s depth _; do
     (( n++ ))
     ind=''; (( depth )) && ind='└ '
-    st=$(bus_session_state "$s")
+    st=$(session_state_view "$s")
     model=$(health_get "$s" MODEL "$(state_get "$s" MODEL)")
     box_row "$C_BORDER_HI" "$ind$(state_badge "$st")  ${C_BOLD}$s${C_OFF}  ${C_MUTED}$(state_get "$s" AGENT) · $(session_role "$s") · ${model:-$l_def}${C_OFF}$( [ -n "$(state_get "$s" PRESET)" ] && printf ' · preset %s' "$(state_get "$s" PRESET)")"
     q=$(quota_label "$s")

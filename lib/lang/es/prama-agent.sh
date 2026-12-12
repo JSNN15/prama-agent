@@ -166,4 +166,5 @@ I18N+=(
   ["No agent is running in '%s': this text would run as a shell command. Bring it back: prama-agent fleet restart %s (send --force to type anyway)."]="No hay un agente corriendo en '%s': este texto se ejecutaría como comando de shell. Tráelo de vuelta: prama-agent fleet restart %s (send --force para escribirlo igual)."
   ['No terminal: Remote Control (--remote) on each agent; optional, %sprama-agent telegram setup%s.']='Sin terminal: Remote Control (--remote) en cada agente; opcional, %sprama-agent telegram setup%s.'
   ['Telegram is off (PRAMA_TELEGRAM=0). Turn it on: prama-agent telegram on']='Telegram está apagado (PRAMA_TELEGRAM=0). Enciéndelo: prama-agent telegram on'
+  ["'%s' matches several sessions: %s"]="'%s' coincide con varias sesiones: %s"
 )

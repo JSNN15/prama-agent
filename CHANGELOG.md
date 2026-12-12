@@ -6,6 +6,46 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [6.17.0] - 2026-12-12
+
+### Fixed
+- **A finished task no longer reads "changed after it was checked" forever.** When a task was checked on the
+  base after its branch had been merged, the branch an agent left behind was older than what was checked, and
+  prama took that as a change. Every task of a closed agent stayed flagged, and the coordinator was told so
+  every hour: in real use, more than 400 warnings in two days, and hundreds of coordinator turns re-accepting
+  the same tasks, overnight included. A branch behind a check that is already in the base is not a change (one
+  rewound behind a check that never landed still is).
+- **"run /login to restore Remote Control" is not a block.** Claude Code shows it when only the phone link is
+  lost; the agent keeps working. It was reported blocked (login) for days, re-blocked minutes after each recovery.
+- **Listing the fleet no longer reads the whole process table once per agent.** Each agent's lookup ran in a
+  subshell, which cannot keep its parent's cache, so every row paid a full `ps` of the host. Measured on an
+  isolated server with 8 agents: `status` 4.1 → 1.1 s, `sessions --json` 4.8 → 0.6 s, `bus status` 3.5 → 1.6 s.
+
+### Changed
+- **The watchdog says less, and once.** Each message typed into a coordinator costs it a turn over its whole
+  context.
+  - A block or a stop is told after `PRAMA_ALERT_GRACE` seconds (90): blips that clear by themselves, and their
+    "recovered", are never told. An agent that keeps falling back counts from the first time, and the same
+    problem is not told again for `PRAMA_ALERT_REPEAT` (30 min).
+  - A busy agent gets the watchdog's notes in one digest when it is back at its prompt, each note once.
+  - Plan notes: one message per pass, repeated only when the task changed or after `PRAMA_PLAN_REPEAT` (6 h),
+    and logged in the bus as `plan` events (they were invisible).
+  - Quota: one warning per account and window, kept on disk across dips and watchdog restarts.
+- **The agent list, `status`, `bus status` and `fleet status` read the states the watchdog publishes** each
+  pass, instead of every screen. Delivery never trusts that copy.
+
+### Added
+- **Shortcuts you can find from inside an agent.** `Ctrl+b Space` (and a right click) opens a menu with every
+  action and its key, no Alt needed; `Ctrl+b ?` and a `?` button show the shortcuts; every bar button shows its
+  key. `Alt+1…9` go straight to an agent (`PRAMA_JUMP_KEYS=0` leaves them to the agent). The right click no
+  longer opens tmux's own menu, whose Kill and Respawn lose the agent's conversation.
+- **`attach`, `logs` and `capture` take an agent's number or a unique part of its name**, for the operator.
+  `stop`, `send` and agents still need the exact name.
+- **After a reboot, the menu offers `↺ Restore` first**, one Enter for everything that ended by itself.
+- **prama inside your own tmux keeps its bar.** Cockpit viewers are told apart by their terminal, not by
+  `TERM`, which also matched any outer tmux.
+- The examples use agy's Gemini 4 model ids.
+
 ## [6.16.1] - 2026-11-08
 
 ### Fixed

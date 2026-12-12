@@ -214,7 +214,7 @@ Multi-agent bus commands (run them with your Bash tool):
 EOF
 )
   models_help="Models: claude → opus | sonnet | haiku (or a full id); agy → ids from 'prama-agent fleet models agy'
-(e.g. gemini-3.8-flash-high). Use fast/cheap models for mechanical tasks (tests, scoped refactors,
+(e.g. gemini-4-carbon-medium). Use fast/cheap models for mechanical tasks (tests, scoped refactors,
 documentation) and the most capable ones for design and delicate changes.
 Before launching anyone, run 'prama-agent fleet agents': it shows which accounts are installed, how
 much quota each has left and when it resets. Pick the cheapest agent and model that can do each task
@@ -353,7 +353,7 @@ Comandos del bus multi-agente (ejecútalos con tu herramienta Bash):
 EOF
 )
   models_help="Modelos: claude → opus | sonnet | haiku (o un id completo); agy → ids de 'prama-agent fleet models agy'
-(p. ej. gemini-3.8-flash-high). Usa modelos rápidos/baratos para tareas mecánicas (tests, refactors
+(p. ej. gemini-4-carbon-medium). Usa modelos rápidos/baratos para tareas mecánicas (tests, refactors
 acotados, documentación) y los más capaces para diseño y cambios delicados.
 Antes de lanzar a alguien, corre 'prama-agent fleet agents': muestra qué cuentas están instaladas, cuánta
 cuota le queda a cada una y cuándo se reinicia. Elige el agente y modelo más barato que haga bien cada

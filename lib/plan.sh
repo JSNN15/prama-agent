@@ -200,6 +200,12 @@ _plan_work_moved() {
       tip=${PL_TIPS[$PL_B]:-}
       [ -n "$tip" ] || return 1
       [[ $tip == "$sha"* ]] && return 1
+      # The branch is behind what was checked, and what was checked is already in the base: it was
+      # merged, then checked there, and the branch was left behind by an agent that is gone. Nothing
+      # moved. Without this every such task stayed "changed after it was checked" for good, and its
+      # coordinator was told so every hour. (A branch rewound behind a check that never landed did change.)
+      git -C "$dir" merge-base --is-ancestor "$tip" "$sha" 2>/dev/null \
+        && git -C "$dir" merge-base --is-ancestor "$sha" HEAD 2>/dev/null && return 1
       git -C "$dir" merge-base --is-ancestor "$sha" "$tip" 2>/dev/null; rc=$?
       (( rc == 1 )) && return 0
       (( rc == 0 )) || return 1
@@ -1102,9 +1108,13 @@ plan_alerts() {
   [ -f "$PL_DIR/tasks" ] || return 0
   _plan_load
   _plan_now; now=$PL_NOW
-  local -A sent=()
+  # A note is sent again only when the task changed since (its update time or its check), or after
+  # PRAMA_PLAN_REPEAT seconds (6 h) if nothing did: each one costs the coordinator a turn.
+  local -A sent=() sig=()
+  local repeat=${PRAMA_PLAN_REPEAT:-21600} s_sig
+  [[ "$repeat" =~ ^[0-9]+$ ]] || repeat=21600
   if [ -f "$PL_DIR/.alerted" ]; then
-    while IFS=' ' read -r key last; do [ -n "$key" ] && sent[$key]=$last; done < "$PL_DIR/.alerted"
+    while IFS=' ' read -r key last s_sig; do [ -n "$key" ] && sent[$key]=$last sig[$key]=${s_sig:-}; done < "$PL_DIR/.alerted"
   fi
   local -a out=()
   for i in "${!P_id[@]}"; do
@@ -1125,13 +1135,17 @@ plan_alerts() {
         k="$id:ready"; _tv msg "[PRAMA] Plan: %s (\"%s\") is ready (its dependencies are done) and nobody has it." "$id" "${P_title[i]:0:60}" ;;
     esac
     [ -n "$msg" ] || continue
-    (( now - ${sent[$k]:-0} >= 3600 )) || continue
-    sent[$k]=$now
+    s_sig="${P_updated[i]:-0}/${P_checked[i]:-}"
+    s_sig=${s_sig// /_}
+    # Changed or not, at most one note per task and kind an hour (progress updates change it often).
+    if [ "${sig[$k]:-}" = "$s_sig" ]; then (( now - ${sent[$k]:-0} >= repeat )) || continue
+    else (( now - ${sent[$k]:-0} >= 3600 )) || continue; fi
+    sent[$k]=$now sig[$k]=$s_sig
     out+=("$msg")
     done
   done
   if (( ${#out[@]} )); then
-    { for key in "${!sent[@]}"; do printf '%s %s\n' "$key" "${sent[$key]}"; done; } > "$PL_DIR/.alerted.tmp" \
+    { for key in "${!sent[@]}"; do printf '%s %s %s\n' "$key" "${sent[$key]}" "${sig[$key]:-}"; done; } > "$PL_DIR/.alerted.tmp" \
       && mv -f "$PL_DIR/.alerted.tmp" "$PL_DIR/.alerted"
     printf '%s\n' "${out[@]}"
   fi

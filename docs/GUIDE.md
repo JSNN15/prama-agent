@@ -44,7 +44,7 @@ repository under `PRAMA_DISCOVER_ROOTS` (`/opt`, `$HOME`) is a zone.
 
 ```bash
 prama-agent swarm backend --team arquitectura --workers agy:2 --task "Split the billing module"
-prama-agent swarm backend --team seguridad --workers agy:1,claude:1 --worker-model gemini-3.8-flash-high
+prama-agent swarm backend --team seguridad --workers agy:1,claude:1 --worker-model gemini-4-carbon-medium
 prama-agent swarm backend --team docs --workers agy:1 --task "Document the public API"
 prama-agent swarm backend --team billing --workers auto --task "…"   # the coordinator picks agents and models
 prama-agent swarm backend --team billing --workers ask --task "…"    # …or proposes them before launching
@@ -83,9 +83,24 @@ prama's tmux, from any agent or from the cockpit:
 | `Alt+o` | `▲ 2 <name>` / `★ <name>` | [what needs you](#what-needs-you), the next one on each press; with nothing pending, your newest [assistant](#assistants-agents-that-work-for-you) |
 | `Ctrl+b n` / `Ctrl+b p` | `▶` / `◀` (phone) | next / previous agent; inside the cockpit, the next / previous pane |
 | `Ctrl+b z` | | zoom the focused cockpit pane |
+| `Alt+1` … `Alt+9` | | go straight to agent 1…9, in the agent list's order |
+| `Ctrl+b Space` | right click | a menu with every action above, each with its key: nothing to remember, no Alt needed |
+| `Ctrl+b ?` | `?` | the shortcuts, inside the agent |
 
-Keys are configurable (`PRAMA_MENU_KEY`, `PRAMA_NAV_KEY`, `PRAMA_COCKPIT_KEY`, `PRAMA_ASSIST_KEY`); the
-buttons work by touch in Termius, Blink or any terminal with mouse support.
+Every button shows its key (`◂ MENU Alt+m`, `☰ AGENTS Alt+a`, `▦ COCKPIT Alt+c`). Keys are configurable
+(`PRAMA_MENU_KEY`, `PRAMA_NAV_KEY`, `PRAMA_COCKPIT_KEY`, `PRAMA_ASSIST_KEY`; `PRAMA_JUMP_KEYS=0` leaves
+`Alt+1…9` to the agent); the buttons work by touch in Termius, Blink or any terminal with mouse support.
+A right click opens prama's menu instead of tmux's own (whose Kill and Respawn would lose the agent's
+conversation); an application that asked for the mouse still gets its clicks. Run inside your own tmux,
+prama keeps its bar and buttons.
+
+**Alt does nothing?** On a Mac the Option key types characters (µ, å…) unless the terminal sends it as
+Meta: Terminal › Settings › Profiles › Keyboard › "Use Option as Meta key"; iTerm2 › Profiles › Keys ›
+Left Option key › Esc+. Without that, `Ctrl+b Space` does everything.
+
+From the command line, `attach`, `logs` and `capture` also take an agent's number in that list or a unique
+part of its name (`prama-agent attach 3`, `prama-agent logs rev`). Commands that close or type (`stop`,
+`send`), and agents, always need the exact name.
 
 ### What needs you
 
@@ -381,8 +396,8 @@ prama-agent restore --all           # everything that ended by itself, coordinat
 - **You are told.** When a session ends and nobody closed it through prama, the watchdog tells its
   coordinator, your terminals and Telegram, once, with the command to run. Closing it with
   `fleet kill`, `stop`, `swarm stop` or its own menu raises no alert, and it can still come back if
-  you change your mind. A rebooted server has no watchdog yet to tell you: `prama-agent status` shows
-  what ended.
+  you change your mind. A rebooted server has no watchdog yet to tell you: the menu shows
+  `↺ Restore` first (one Enter brings everything back) and `prama-agent status` shows what ended.
 - **It comes back as it was.** Its queued tasks are still there, a member rejoins its team (restore the
   coordinator first; `--all` does) and an agent launched through a team gets its role prompt again.
 - **It refuses rather than guess:** when another process still uses the conversation (two writers would
@@ -403,6 +418,29 @@ prama-agent restore --all           # everything that ended by itself, coordinat
 The hooks decide whether an agent is **blocked** and why. Whether it is idle or working is still read
 from its screen, which also catches the dialogs shown before hooks run (login, folder trust, model
 picker). If you already use a custom Claude Code status line, prama chains it.
+
+### What the watchdog tells agents, and when
+
+Every message typed into a coordinator costs it a turn over its whole context, so the watchdog says
+little, and once:
+
+- **A block or a stop is told after `PRAMA_ALERT_GRACE` seconds (90).** Server errors and limit blips
+  that clear by themselves within that time are never told, and neither is their recovery: "recovered"
+  goes only to whoever heard about the problem. An agent closed on purpose is gone before then. One that
+  keeps falling back (blocked, working a few seconds, blocked again) counts from the first time, and the
+  same problem is not told again for `PRAMA_ALERT_REPEAT` seconds (30 min).
+- **A busy agent gets its notes together.** While it works (or is blocked), the watchdog's notes wait in
+  one digest, each note once (the newest `PRAMA_DIGEST_MAX`, 12), and arrive as a single message when it
+  is back at its prompt.
+- **Plan notes:** all of a pass's notes in one message, at most one per task and kind an hour, and the
+  same note again only when the task changed or after `PRAMA_PLAN_REPEAT` seconds (6 h). They are logged in the bus as `plan` events.
+- **Quota:** one warning per account and window (the window is named by its reset time, kept on disk), so
+  neither a dip below `PRAMA_QUOTA_WARN` nor a watchdog restart repeats it.
+- Claude Code's "run /login to restore Remote Control" is not a block: the agent keeps working.
+
+The watchdog also publishes each agent's state every pass (`PRAMA_STATE_VIEW_TTL`, 15 s), so the agent
+list, `status`, `bus status` and `fleet status` show the fleet without reading every screen. Nothing that
+types into an agent trusts that copy: delivery always reads the screen.
 
 ## Roles and swarms
 
@@ -521,7 +559,7 @@ Agents use prama all day, so they are the first to notice when it misbehaves. Ev
 includes an internal channel for that:
 
 ```bash
-prama-agent feedback "fleet model agy-backend-2 gemini-4-argon-medium: restarted with the old model"   # agent or you
+prama-agent feedback "fleet model agy-backend-2 gemini-4-neon-medium: restarted with the old model"   # agent or you
 prama-agent feedback list                  # open reports (also in doctor, the menu and Telegram /reportes)
 prama-agent feedback show <id>             # report + context: version, agent, model, state, recent bus events
 prama-agent feedback export <id> | gh issue create -R JSNN15/prama-agent -t "…" -F -

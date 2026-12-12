@@ -329,4 +329,6 @@ I18N+=(
   ['works for you: you talk to it, it reports to the team']='trabaja para ti: le hablas tú, reporta al equipo'
   ['what needs you, next on each press (▲ ★)']='lo que te necesita, el siguiente con cada pulsación (▲ ★)'
   ['needs you']='te necesita'
+  ['Restore']='Restaurar'
+  ['%d session(s) ended by themselves · bring them back']='%d sesión(es) terminaron solas · traerlas de vuelta'
 )

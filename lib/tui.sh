@@ -38,14 +38,14 @@ TUI_NOW=0 TUI_LAST_COLLECT=0
 TUI_CRUMBS='' TUI_LIST_CRUMBS=''
 TUI_FILTER='' TUI_FILTER_EDIT=0
 TUI_SEL=0 TUI_SEL_KEY='' TUI_SCROLL=0 TUI_VH=1 TUI_QUIT=0
-TUI_HOST='' TUI_TG_RUNNING=0 TUI_FEEDBACK=0 TUI_NWORK=0 TUI_LAST_ERR='' TUI_PROMPT_CANCELLED=0
+TUI_HOST='' TUI_TG_RUNNING=0 TUI_FEEDBACK=0 TUI_VANISHED=0 TUI_VAN_AT=0 TUI_NWORK=0 TUI_LAST_ERR='' TUI_PROMPT_CANCELLED=0
 TOAST_MSG='' TOAST_KIND=info TOAST_UNTIL=0
 KEY='' MX=0 MY=0 MB=0 ZT=''
 MODAL_TOP=1 MODAL_LEFT=1 MODAL_W=0 MODAL_H=0 MODAL_HINT=''
 HUB_NS=0
 HUB_ACTIONS=(new swarm teams cockpit doctor prefs)
 telegram_enabled && HUB_ACTIONS=(new swarm teams cockpit telegram doctor prefs)
-declare -ga TUI_FRAME=() TUI_PREV=() TUI_ZONES=() TUI_KEYS=() TUI_KEYS_R=() HUB_ITEMS=()
+declare -ga TUI_ACTS=() TUI_FRAME=() TUI_PREV=() TUI_ZONES=() TUI_KEYS=() TUI_KEYS_R=() HUB_ITEMS=()
 declare -ga S_NAME=() S_PID=() S_DEAD=() S_CMD=() S_ATT=() S_PATH=() S_STATE=() S_ROLE=()
 declare -ga S_CPU=() S_MEM=() S_ETIME=() S_COMM=() PV=() LP=() RP=()
 declare -ga S_TREE=() S_TCOLOR=() S_NMEM=()
@@ -890,6 +890,12 @@ tui_collect() {
   TUI_TG_RUNNING=0
   [ -n "${pinfo[${PRAMA_SESSION_PREFIX}-telegram-bot]+x}" ] && TUI_TG_RUNNING=1
   TUI_FEEDBACK=$(feedback_open_count 2>/dev/null); TUI_FEEDBACK=${TUI_FEEDBACK:-0}
+  # Sessions that ended by themselves (a reboot, a killed server): offered first in the menu.
+  local vnow=${EPOCHSECONDS:-$(date +%s)}
+  if (( vnow - TUI_VAN_AT >= 20 )); then
+    TUI_VAN_AT=$vnow
+    TUI_VANISHED=$(closed_rows 2>/dev/null | grep -c '|vanished$'); TUI_VANISHED=${TUI_VANISHED:-0}
+  fi
 
   # Teams first (coordinator, then the agents it launched), then anything else.
   local -A tdepth=() placed=()
@@ -1045,7 +1051,11 @@ tui_hub_build_items() {
     HUB_ITEMS+=("s:$i")
   done
   HUB_NS=${#HUB_ITEMS[@]}
-  for it in "${HUB_ACTIONS[@]}"; do HUB_ITEMS+=("a:$it"); done
+  # The rows drawn and the items run are the same list (Restore comes first when sessions ended).
+  TUI_ACTS=()
+  (( TUI_VANISHED > 0 )) && TUI_ACTS+=(restore)
+  TUI_ACTS+=("${HUB_ACTIONS[@]}")
+  for it in "${TUI_ACTS[@]}"; do HUB_ITEMS+=("a:$it"); done
   if [ -n "$TUI_SEL_KEY" ]; then
     for i in "${!HUB_ITEMS[@]}"; do
       it=${HUB_ITEMS[i]}
@@ -1133,6 +1143,7 @@ _tui_srow() {
 
 _tui_action_meta() {
   case $1 in
+    restore)  A_ICON='↺'; _tv A_LABEL 'Restore'; _tv A_DESC '%d session(s) ended by themselves · bring them back' "$TUI_VANISHED" ;;
     new)      A_ICON='✚'; _tv A_LABEL 'New agent'; _tv A_DESC '%s in a zone' "${AGENTS[*]}" ;;
     swarm)    A_ICON='❖'; _tv A_LABEL 'New team'; _tv A_DESC 'coordinator + N agents in a zone' ;;
     teams)    A_ICON='▤'; _tv A_LABEL 'Teams'; _tv A_DESC 'manage teams: cockpit, message, add agents, close'
@@ -1200,7 +1211,7 @@ _tui_empty_lines() {
 
 # _tui_hub_list_panel <w> <h> <row0> → LP (h rows); sessions scroll, actions pinned at the bottom
 _tui_hub_list_panel() {
-  local w=$1 h=$2 row0=$3 cw=$(( $1 - 2 )) ns=$HUB_NS na=${#HUB_ACTIONS[@]} r j bc=$C_BORDER_HI
+  local w=$1 h=$2 row0=$3 cw=$(( $1 - 2 )) ns=$HUB_NS na=${#TUI_ACTS[@]} r j bc=$C_BORDER_HI
   LP=()
   local vh=$(( h - 3 - na ))
   (( vh < 1 )) && vh=1
@@ -1240,7 +1251,7 @@ _tui_hub_list_panel() {
   _tb_sep "$w" "$bc" "$title"; LP+=("$TB")
   for ((r = 0; r < na; r++)); do
     j=$(( ns + r ))
-    _tui_arow "${HUB_ACTIONS[r]}" $(( j == TUI_SEL )) "$cw"
+    _tui_arow "${TUI_ACTS[r]}" $(( j == TUI_SEL )) "$cw"
     TUI_HIT[$(( row0 + 2 + vh + r ))]=$j
     LP+=("$bc│$T_OFF$SR$bc│$T_OFF")
   done
@@ -1440,7 +1451,7 @@ _tui_hub_footer() {
 
 tui_render_hub() {
   tui_frame_new
-  local tc=$TUI_TC tr=$TUI_TR i na=${#HUB_ACTIONS[@]}
+  local tc=$TUI_TC tr=$TUI_TR i na=${#TUI_ACTS[@]}
   if (( tc < 32 || tr < 10 )); then _tui_too_small; tui_flush; return; fi
   tui_hub_build_items
   _tui_header 1
@@ -2024,6 +2035,7 @@ _tui_hub_activate() {
   local item=${HUB_ITEMS[TUI_SEL]-}
   case $item in
     s:*)         tui_attach_session "${S_NAME[${item#s:}]}" ;;
+    a:restore)   local lr; _tv lr 'Restore'; _tui_external "$lr" 1 _fleet_restore --all; TUI_VAN_AT=0; tui_collect 1 ;;
     a:new)       tui_new_agent ;;
     a:swarm)     tui_new_team ;;
     a:teams)     tui_teams ;;

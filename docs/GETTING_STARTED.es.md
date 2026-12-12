@@ -75,9 +75,9 @@ agente en marcha sin perder su conversación:
 
 ```bash
 prama-agent claude backend --model sonnet                     # un agente
-prama-agent swarm backend --team docs --model opus --worker-model gemini-3.8-flash-high
+prama-agent swarm backend --team docs --model opus --worker-model gemini-4-carbon-medium
 prama-agent fleet models agy                                  # ids de modelos de agy (se validan antes de usarlos)
-prama-agent fleet model prama-agy-backend gemini-4-argon-medium      # mismo panel, misma conversación
+prama-agent fleet model prama-agy-backend gemini-4-neon-medium      # mismo panel, misma conversación
 ```
 
 Los presets agrupan agente, modelo, nivel de esfuerzo y rol (`--preset cheap`, `reviewer`,

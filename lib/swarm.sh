@@ -373,6 +373,18 @@ cockpit_view_cmd() {
     "$q_sock" "$q_t" "$q_sock" "$q_conf" "$q_t"
 }
 
+# The terminals of every cockpit pane, for the status bar: a client on one of them is a viewer
+# inside a cockpit (no buttons of its own). Telling them apart by TERM (tmux*) also hid the bar
+# from anyone running prama inside their own tmux.
+cockpit_publish_viewers() {
+  local ttys=' ' cs tty
+  while read -r cs tty; do
+    [[ "$cs" == "${PRAMA_SESSION_PREFIX}-cockpit-"* ]] && ttys+="$tty "
+  done < <(tmx list-panes -a -F '#{session_name} #{pane_tty}' 2>/dev/null)
+  tmx set-option -g @prama_viewer_ttys "$ttys" 2>/dev/null
+  return 0
+}
+
 # Members shown in a cockpit, coordinator first, at most PRAMA_COCKPIT_MAX: a team (its
 # coordinator and the agents it launched) or, without a coordinator, every agent of the zone.
 _cockpit_members() {
@@ -458,6 +470,7 @@ cockpit_ensure() {
     done < <(tmx list-clients -t "=$old" -F '#{client_name}' 2>/dev/null)
     tmx kill-session -t "=$old" 2>/dev/null   # viewers only
   fi
+  [ -n "$first" ] || [ -n "$old" ] && cockpit_publish_viewers
   if [ -n "$focus" ]; then
     p=$(tmx list-panes -t "=$cs" -F '#{pane_id} #{@prama_view}' 2>/dev/null | awk -v s="$focus" '$2 == s { print $1; exit }')
     [ -n "$p" ] && tmx select-pane -t "$p" 2>/dev/null
@@ -528,6 +541,10 @@ nav_main() {
     next)    _nav_cycle "$client" "$cur" 1 ;;
     prev)    _nav_cycle "$client" "$cur" -1 ;;
     fit)     _nav_fit "$client" "$cur" ;;
+    jump)    _nav_jump "$client" "$cur" "${4:-}" ;;
+    menu)    _nav_menu "$client" "$cur" ;;
+    help)    _nav_help_popup "$client" ;;
+    helptext) _nav_help ;;
     click)   # status bar buttons; the range comes from #{mouse_status_range}
       case "${4:-}" in
         agents)  _nav_popup "$client" ;;
@@ -536,6 +553,7 @@ nav_main() {
         assist)  _nav_assist "$client" "$cur" ;;
         next)    _nav_cycle "$client" "$cur" 1 ;;
         prev)    _nav_cycle "$client" "$cur" -1 ;;
+        help)    _nav_help_popup "$client" ;;
         *)       tmx detach-client -c "$client" 2>/dev/null ;;
       esac ;;
   esac
@@ -550,6 +568,108 @@ _nav_popup() {
   if tmux_at_least 3 3; then local t; _tv t ' agents · ↵ go · Esc close '; title=(-T "$t"); fi
   tmx display-popup -c "$1" -E -w 92% -h 75% ${title[@]+"${title[@]}"} "$nav" 2>/dev/null
 }
+
+# agent_order → the agents in the picker's order, one per line: assistants first, then teams as
+# listed. Alt+1…9 and "attach <n>" count in it.
+agent_order() {
+  local s
+  local -a assist=() rest=()
+  while IFS='|' read -r s _ _; do
+    [ -n "$s" ] || continue
+    if [ "$(state_get "$s" ROLE)" = assistant ]; then assist+=("$s"); else rest+=("$s"); fi
+  done < <(prama_team_order)
+  (( ${#assist[@]} + ${#rest[@]} )) || return 0
+  printf '%s\n' ${assist[@]+"${assist[@]}"} ${rest[@]+"${rest[@]}"}
+}
+
+# Alt+1…9: the Nth agent in the picker's order.
+_nav_jump() {
+  local client=$1 cur=$2 n=$3
+  [[ "$n" =~ ^[1-9]$ ]] || return 0
+  local -a all=()
+  mapfile -t all < <(agent_order)
+  if (( n > ${#all[@]} )); then
+    local m; _tv m 'No agent %s (there are %s)' "$n" "${#all[@]}"
+    tmx display-message -c "$client" "$m" 2>/dev/null; return 0
+  fi
+  _nav_goto "$client" "$cur" "${all[n-1]}"
+}
+
+# Every action without Alt (prefix Space) and on a right click: a menu that names its keys.
+_nav_menu() {
+  local client=$1 cur=$2 nav title l_agents l_cockpit l_attn l_next l_prev l_zoom l_scroll l_help l_menu l_detach
+  printf -v nav 'env PRAMA_TMUX_SOCKET=%q PRAMA_STATE_HOME=%q %q --internal-nav' \
+    "$PRAMA_TMUX_SOCKET" "$PRAMA_STATE_HOME" "$SELF_PATH"
+  local qc qs; printf -v qc '%q' "$client"; printf -v qs '%q' "$cur"
+  _tv title ' prama '
+  _tv l_agents 'Agents (list)'; _tv l_cockpit 'Team cockpit ⇄ agent'; _tv l_attn 'What needs you'
+  _tv l_next 'Next agent'; _tv l_prev 'Previous agent'; _tv l_zoom 'Zoom this pane'
+  _tv l_scroll 'Scroll / copy'; _tv l_help 'Keyboard shortcuts'; _tv l_menu 'Back to the prama menu'
+  _tv l_detach 'Detach (agents keep running)'
+  tmx display-menu -c "$client" -T "$title" -x C -y C \
+    "$l_agents"  a "run-shell -b \"$nav click $qc $qs agents\"" \
+    "$l_cockpit" c "run-shell -b \"$nav cockpit $qc $qs\"" \
+    "$l_attn"    o "run-shell -b \"$nav attention $qc $qs\"" \
+    "$l_next"    n "run-shell -b \"$nav next $qc $qs\"" \
+    "$l_prev"    p "run-shell -b \"$nav prev $qc $qs\"" \
+    '' \
+    "$l_zoom"    z "resize-pane -Z" \
+    "$l_scroll"  '[' "copy-mode" \
+    "$l_help"    '?' "run-shell -b \"$nav help $qc\"" \
+    '' \
+    "$l_menu"    m "detach-client -c $qc" \
+    "$l_detach"  d "detach-client -c $qc" 2>/dev/null
+  return 0
+}
+
+_nav_help_popup() {
+  local nav title=()
+  printf -v nav 'env PRAMA_TMUX_SOCKET=%q PRAMA_STATE_HOME=%q %q --internal-nav helptext' \
+    "$PRAMA_TMUX_SOCKET" "$PRAMA_STATE_HOME" "$SELF_PATH"
+  if tmux_at_least 3 3; then local t; _tv t ' keyboard shortcuts · any key closes '; title=(-T "$t"); fi
+  tmx display-popup -c "$1" -E -w 76 -h 26 ${title[@]+"${title[@]}"} "$nav" 2>/dev/null
+}
+
+# The cheatsheet inside agents and cockpits (the menu has its own, with ?).
+_nav_help() {
+  local mk nk ck ak l r
+  _nav_key_label "$PRAMA_MENU_KEY"; mk=$NK
+  _nav_key_label "$PRAMA_NAV_KEY"; nk=$NK
+  _nav_key_label "$PRAMA_COCKPIT_KEY"; ck=$NK
+  _nav_key_label "$PRAMA_ASSIST_KEY"; ak=$NK
+  # The same entry helpers as the menu's help (lib/tui.sh), when that module is not loaded.
+  declare -F _hk >/dev/null || {
+    _hs() { local l; _tv l "$1"; HE+=("#$l"); }
+    _hk() { local l; _tv l "$2"; HE+=("$1|$l"); }
+  }
+  HE=()
+  _hs 'INSIDE AN AGENT OR THE COCKPIT'
+  _hk "$mk" 'back to the prama menu (the agent keeps running)'
+  _hk "$nk" 'agent list'
+  _hk "$ck" 'team cockpit ⇄ agent'
+  _hk "$ak" 'what needs you, the next one on each press'
+  _hk 'Alt+1…9' "go to agent 1…9 (the list's order)"
+  _hs 'WITHOUT ALT (Ctrl+b, then the key)'
+  _hk 'Ctrl+b Space' 'menu with every action (also a right click)'
+  _hk 'Ctrl+b n / p' 'next / previous agent'
+  _hk 'Ctrl+b z' 'zoom the focused pane'
+  _hk 'Ctrl+b [' 'scroll and copy (q leaves)'
+  _hk 'Ctrl+b d' 'detach'
+  _hk 'Ctrl+b ?' 'this help'
+  _hs 'MOUSE'
+  _hk 'bar buttons' '◂ menu · ☰ agents · ▦ cockpit · ▲ needs you · ? help'
+  _hk 'right click' 'the same menu as Ctrl+b Space'
+  printf '\n'
+  for r in "${HE[@]}"; do
+    if [[ "$r" == '#'* ]]; then printf '  %s%s%s\n' "$C_BOLD" "${r#\#}" "$C_OFF"; continue; fi
+    printf '    %s%-16s%s %s\n' "$C_NEON" "${r%%|*}" "$C_OFF" "${r#*|}"
+  done
+  _tv l 'Alt does not work? On a Mac: Terminal › Settings › Profiles › Keyboard › "Use Option as Meta key" (iTerm2: Profiles › Keys › Left Option = Esc+).'
+  printf '\n  %s%s%s\n' "$C_MUTED" "$l" "$C_OFF"
+  IFS= read -rsn1 _ 2>/dev/null || true
+}
+
+_nav_key_label() { NK=${1//M-/Alt+}; NK=${NK//C-/Ctrl+}; }
 
 _nav_switch() {
   tmx switch-client -c "$1" -t "=$2" 2>/dev/null || return 1
@@ -753,8 +873,9 @@ _nav_pick() {
   local client=$1 s depth zone st role agent model q line choice target='' i
   local -a rows=() targets=() zones_seen=() arows=() atargets=()
   local -A zseen=()
+  snapshot_procs; state_view_load
   while IFS='|' read -r s depth zone; do
-    st=$(bus_session_state "$s")
+    st=$(session_state_view "$s")
     role=$(session_role "$s") agent=$(state_get "$s" AGENT)
     model=$(health_get "$s" MODEL "$(state_get "$s" MODEL)")
     q=$(quota_label "$s")
