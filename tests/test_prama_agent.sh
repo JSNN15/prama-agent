@@ -283,7 +283,8 @@ rpid=$(tmux -L "$sockh" display-message -p -t '=tp-hup2:' '#{pane_pid}')
 hpid=$(pgrep -P "$rpid" | head -n 1)
 tmux -L "$sockh" kill-server
 assert_true "When the tmux server dies, an agent that ignores SIGHUP goes with it" "[ -n '$hpid' ] && wait_for 8 '! kill -0 $hpid 2>/dev/null'"
-assert_true "…and so does its supervisor" "[ -n '$rpid' ] && wait_for 3 '! kill -0 $rpid 2>/dev/null'"
+# Gone, or a zombie waiting for a reaper: in a container PID 1 may never reap the orphaned supervisor.
+assert_true "…and so does its supervisor" "[ -n '$rpid' ] && wait_for 3 '! kill -0 $rpid 2>/dev/null || [[ \$(ps -o stat= -p $rpid 2>/dev/null) == Z* ]]'"
 assert_true "…leaving no state behind" "[ ! -e '$STATE/bus/state/tp-hup2.env' ]"
 rm -rf "$STATE/bus/closed/tp-hup2"
 mock_ctl tp-int interactive; "$BIN" claude alpha --bg --name tp-int >/dev/null
