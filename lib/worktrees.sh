@@ -288,7 +288,7 @@ _wt_merge_test() {
 }
 
 wt_merge() {
-  local s='' keep=0 dir base cur out conflicts test=${PRAMA_MERGE_TEST:-} mode=${PRAMA_MERGE_MODE:-local}
+  local unread_ok=0 s='' keep=0 dir base cur out conflicts test=${PRAMA_MERGE_TEST:-} mode=${PRAMA_MERGE_MODE:-local}
   while (( $# )); do
     case $1 in
       --keep-conflicts) keep=1; shift ;;
@@ -296,14 +296,22 @@ wt_merge() {
       --local) mode=local; shift ;;
       --test) test=${2:?$(_t '--test requires a command')}; shift 2 ;;
       --no-test) test=''; shift ;;
+      --unread-ok) unread_ok=1; shift ;;
       *) s=$1; shift ;;
     esac
   done
-  [ -n "$s" ] || die "$(_t 'Usage: prama-agent worktree merge <worker session> [--test "<command>"] [--keep-conflicts] [--pr|--local]')"
+  [ -n "$s" ] || die "$(_t 'Usage: prama-agent worktree merge <worker session> [--test "<command>"] [--keep-conflicts] [--pr|--local] [--unread-ok]')"
   _wt_worker "$s"
   # Integrating into the base is the coordinator's job (or the operator's), never an executor's.
   if [ -n "${PRAMA_SESSION:-}" ] && [ "$PRAMA_SESSION" != "$WT_COORD" ]; then
     die "$(_t 'Only the coordinator of the team (%s) merges into the base branch.' "$WT_COORD")"
+  fi
+  # Messages for the worker that it has not received yet (a correction, a scope change) would land after
+  # its work did: merge what it built with what it was told. A closed worker has nobody to tell.
+  local waiting=0
+  [[ "$WT_W" == prama/*/* ]] || waiting=$(queue_len "$WT_W")
+  if (( waiting > 0 && ! unread_ok )); then
+    die "$(_t "%s has %d message(s) it has not received yet: let it read them (it gets them at its prompt) or merge with --unread-ok." "$WT_W" "$waiting")"
   fi
   dir=$(zone_dir "$(state_get "$WT_COORD" ZONE)")
   base=$(team_base "$WT_COORD")

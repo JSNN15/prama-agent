@@ -64,9 +64,9 @@ Los **equipos de agentes de Claude Code** si solo usas Claude y no quieres insta
 ## Por qué bash
 
 El trabajo es unir tmux, git y los CLIs de agentes en un servidor, y bash con tmux es lo que todo
-servidor ya tiene. El costo son unas 13.000 líneas de bash. Están divididas en módulos con
+servidor ya tiene. El costo son unas 14.000 líneas de bash. Están divididas en módulos con
 responsabilidades claras ([ARCHITECTURE](docs/ARCHITECTURE.md)), pasan shellcheck sin advertencias y las
-cubren unas 600 comprobaciones de punta a punta sobre un servidor tmux aislado, que corren en CI con tmux
+cubren unas 670 comprobaciones de punta a punta sobre un servidor tmux aislado, que corren en CI con tmux
 3.2a, 3.3a y 3.4. Los costos de esa decisión, y cuándo tendría sentido reescribirla, están en el
 [ADR-0001](docs/adr/0001-bash-and-tmux.md) (en inglés).
 
@@ -151,6 +151,8 @@ flowchart LR
 - **[En un servidor compartido o de producción](docs/HARDENING.es.md)**: qué protegen las barandas y
   qué no, y una configuración endurecida (sin yolo, solo proveedores permitidos, pull requests, sin
   pantallas en Telegram).
+- **[Instalado por un agente, para el trabajo](docs/AGENT-INSTALL.es.md)**: una sesión de Claude Code
+  instala prama con el perfil de trabajo (solo Claude, sin yolo, pull requests) y te lo entrega.
 - [Hoja de ruta](docs/ROADMAP.md) · [Cambios](CHANGELOG.md) · [Contribuir](CONTRIBUTING.md) ·
   [Seguridad](SECURITY.md)
 

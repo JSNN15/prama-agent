@@ -47,7 +47,7 @@ I18N+=(
   ['--test requires a command']='--test requiere un comando'
   ['Running the tests: %s']='Corriendo los tests: %s'
   ['Tests passed.']='Tests OK.'
-  ['Usage: prama-agent worktree merge <worker session> [--test "<command>"] [--keep-conflicts] [--pr|--local]']='Uso: prama-agent worktree merge <sesión del ejecutor> [--test "<comando>"] [--keep-conflicts] [--pr|--local]'
+  ['Usage: prama-agent worktree merge <worker session> [--test "<command>"] [--keep-conflicts] [--pr|--local] [--unread-ok]']='Uso: prama-agent worktree merge <sesión del ejecutor> [--test "<comando>"] [--keep-conflicts] [--pr|--local] [--unread-ok]'
   ['PRAMA_MERGE_MODE=pr needs the GitHub CLI (gh), signed in.']='PRAMA_MERGE_MODE=pr necesita la CLI de GitHub (gh), con sesión iniciada.'
   ['Could not push %s to %s: %s']='No se pudo subir %s a %s: %s'
   ['Pull request already open, now updated: %s']='El pull request ya estaba abierto y quedó actualizado: %s'
@@ -70,4 +70,5 @@ I18N+=(
   ['The tests failed on the merge of %s (code %d): %s did not change. Full output: %s. They ran in %s: if something they need is not there (dependencies), install it there once; otherwise send the failure to %s.']='Los tests fallaron en el merge de %s (código %d): %s no cambió. Salida completa: %s. Corrieron en %s: si falta algo que necesitan (dependencias), instálalo ahí una vez; si no, envía el fallo a %s.'
   ['The tests moved the commit of %s: nothing landed, because what they checked is not what would land.']='Los tests movieron el commit de %s: no se integró nada, porque lo que probaron no es lo que se integraría.'
   ["The zone's checkout moved to '%s' while the tests ran: nothing landed in %s, merge again."]="El checkout de la zona pasó a '%s' mientras corrían los tests: no se integró nada en %s, haz el merge de nuevo."
+  ['%s has %d message(s) it has not received yet: let it read them (it gets them at its prompt) or merge with --unread-ok.']='%s tiene %d mensaje(s) que aún no recibe: deja que los lea (le llegan en su prompt) o integra con --unread-ok.'
 )

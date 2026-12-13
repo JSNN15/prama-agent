@@ -226,9 +226,10 @@ _config_set() {
   [[ "$val" =~ ^[A-Za-z0-9:,._-]*$ ]] || die "$(_t "Unsupported value for %s: '%s'" "$key" "$val")"
   f="$PRAMA_CONFIG_HOME/config.env"
   ensure_private_dir "$PRAMA_CONFIG_HOME"
-  [ -f "$f" ] || _t '# prama-agent — user configuration (bash). Reference: config/config.env.example\n' > "$f"
+  # Private like the rest of the config (umask 002 would make it group-writable).
+  [ -f "$f" ] || ( umask 077; _t '# prama-agent — user configuration (bash). Reference: config/config.env.example\n' > "$f" )
   tmp="$f.tmp.$$"
-  { grep -v "^$key=" "$f" || true; printf '%s="%s"\n' "$key" "$val"; } > "$tmp" && mv -f "$tmp" "$f"
+  ( umask 077; { grep -v "^$key=" "$f" || true; printf '%s="%s"\n' "$key" "$val"; } > "$tmp" ) && mv -f "$tmp" "$f"
 }
 
 # ── Setup wizard ────────────────────────────────────────────────────────────
@@ -262,9 +263,77 @@ _setup_lang() {
   ok "$(_t 'Interface language: %s' "$(lang_name "$PRAMA_UI_LANG")")"
 }
 
+# The work profile: what a shared or company machine needs, as one block of the user's config.env
+# (replaced as a whole when it is applied again). One provider (Claude), no yolo, no Remote Control,
+# merges as pull requests, no zone discovery (named zones are added), no secrets copied, no Telegram. See docs/HARDENING.md.
+_setup_work_profile() {
+  local f="$PRAMA_CONFIG_HOME/config.env" tmp z name path
+  local -a zones=("$@")
+  command -v claude >/dev/null 2>&1 || warn "$(_t 'Claude Code is not installed: the work profile uses only claude (see docs/AGENT-INSTALL.md).')"
+  ensure_private_dir "$PRAMA_CONFIG_HOME"
+  [ -f "$f" ] || ( umask 077; _t '# prama-agent — user configuration (bash). Reference: config/config.env.example\n' > "$f" )
+  # A block that lost its end line: replacing it would drop what follows, adding one would duplicate it.
+  if grep -q '^# >>> prama work profile' "$f" && ! grep -q '^# <<< prama work profile' "$f"; then
+    die "$(_t "%s has a work-profile block without its end line ('# <<< prama work profile'): fix it, then apply the profile again." "$f")"
+  fi
+  tmp="$f.tmp.$$"
+  {
+    # The old block goes, when it is whole.
+    if grep -q '^# <<< prama work profile' "$f"; then
+      awk '/^# >>> prama work profile/{skip=1} !skip{print} /^# <<< prama work profile/{skip=0}' "$f"
+    else cat "$f"; fi
+    cat <<'EOF'
+# >>> prama work profile (prama-agent setup --profile work; applied again, this block is replaced)
+AGENTS=(claude)
+PRAMA_PROFILES="default"
+PRAMA_SWARM_WORKERS="claude:2"
+PRAMA_ALLOW_YOLO=0
+PRAMA_SKIP_PERMISSIONS=0
+PRAMA_DEFAULT_REMOTE=0
+PRAMA_FLEET_SCOPE="children"
+PRAMA_FLEET_MAX=4
+PRAMA_DISCOVER_ROOTS=""
+PRAMA_MERGE_MODE="pr"
+PRAMA_WORKTREE_COPY_FILES=""
+PRAMA_TELEGRAM=0
+# <<< prama work profile
+EOF
+  } > "$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$f" || die "$(_t 'Could not write %s' "$f")"
+  ok "$(_t 'Work profile written to %s' "$f")"
+  for z in ${zones[@]+"${zones[@]}"}; do
+    name=${z%%=*} path=${z#*=}
+    [ -n "$name" ] && [ "$name" != "$z" ] || die "$(_t "Zone '%s': use --zone <name>=<path>" "$z")"
+    _zones_add "$name" "$path" || return 1
+  done
+  return 0
+}
+
 subcmd_setup() {
-  local check=0
-  [ "${1:-}" = --check ] && check=1
+  local check=0 profile='' a
+  local -a zones=()
+  while (( $# )); do
+    case $1 in
+      --check) check=1; shift ;;
+      --profile) [ -n "${2:-}" ] || die "$(_t 'Usage: prama-agent setup [--check] [--profile work [--zone <name>=<path>]…]')"
+                 profile=$2; shift 2 ;;
+      --profile=*) profile=${1#*=}; shift ;;
+      --zone) [ -n "${2:-}" ] || die "$(_t 'Usage: prama-agent setup [--check] [--profile work [--zone <name>=<path>]…]')"
+              zones+=("$2"); shift 2 ;;
+      --yes|-y) shift ;;
+      *) die "$(_t 'Usage: prama-agent setup [--check] [--profile work [--zone <name>=<path>]…]')" ;;
+    esac
+  done
+  (( ${#zones[@]} )) && [ -z "$profile" ] && die "$(_t 'Usage: prama-agent setup [--check] [--profile work [--zone <name>=<path>]…]')"
+  if [ -n "$profile" ]; then
+    [ "$profile" = work ] || die "$(_t "Unknown profile: '%s' (available: work)" "$profile")"
+    _setup_work_profile ${zones[@]+"${zones[@]}"} || return 1
+    # Read it back as any command would (zones too: discovery may be off now), then show the result.
+    ZONES=() ZONE_DIRS=() ZONE_DESCS=()
+    prama_load_config
+    load_zones_file
+    discover_zones
+    check=1
+  fi
   [ -t 0 ] || check=1
   (( check )) || ! _setup_lang_unset || _setup_lang
   printf '\n %s◆ PRAMA AGENT · %s%s  v%s\n' "$C_BOLD" "$(_t 'first steps')" "$C_OFF" "$VERSION"

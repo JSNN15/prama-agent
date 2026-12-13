@@ -41,7 +41,13 @@ El aislamiento real lo da el sistema operativo: un usuario dedicado, un contened
    y abre un pull request contra la base del equipo (necesita `gh`, con sesión iniciada), y deciden tu CI
    y tu revisión. La copia de la zona nunca se escribe.
 4. **Sin YOLO en este servidor**: `PRAMA_ALLOW_YOLO=0` rechaza `--yolo` en todas partes (CLI, menú, API
-   de la flota, reinicios de agentes guardados como yolo) y anula `PRAMA_SKIP_PERMISSIONS=1`.
+   de la flota, reinicios de agentes guardados como yolo) y anula `PRAMA_SKIP_PERMISSIONS=1`. Ponlo en
+   `/etc/prama-agent/config.env` (de root, `chmod 644`) como una línea simple: prama la lee como dato
+   después de ejecutar toda la configuración, así que una configuración de usuario que define variables no
+   la deshace; un archivo del servidor que otros pueden escribir (salvo el grupo de root) o que no se puede
+   leer no se ejecuta, y su política pasa a la más estricta. El `config.env` de un usuario sigue siendo
+   bash: uno que redefine funciones de prama la esquiva, y por eso lo que de verdad sostiene es el
+   aislamiento del sistema operativo (un usuario dedicado, un contenedor o una VM), no este ajuste.
 5. **Solo los proveedores autorizados**: deja en `AGENTS=(claude)` únicamente los agentes permitidos, no
    definas `PRAMA_EXPERIMENTAL` (opencode habla con OpenRouter) y usa `PRAMA_PROFILES="default"` para
    que ningún agente pueda apuntar a otro endpoint (OpenRouter, DeepSeek, GLM). Los niveles gratuitos
@@ -58,6 +64,8 @@ El aislamiento real lo da el sistema operativo: un usuario dedicado, un contened
    los proveedores con los que hablan, una herramienta que lanza muchos agentes también la necesita.
 
 ## Un `config.env` endurecido
+
+`prama-agent setup --profile work` escribe casi todo esto por ti (ver [AGENT-INSTALL.es.md](AGENT-INSTALL.es.md)).
 
 ```bash
 # Agentes y proveedores
