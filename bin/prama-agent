@@ -5,7 +5,7 @@
 
 set -u
 
-VERSION="6.17.0"
+VERSION="6.18.0"
 
 # Status line fast path: agy redraws it several times per second, so the last line is reused
 # for PRAMA_SL_MIN seconds with bash builtins only (no forks, before anything else runs).
@@ -310,6 +310,8 @@ subcmd_update() {
   before=$(git -C "$REPO_ROOT" rev-parse --short HEAD)
   git -C "$REPO_ROOT" fetch -q --tags origin || die "$(_t 'Could not reach the remote repository.')"
   if [ -n "$ref" ]; then git -C "$REPO_ROOT" checkout -q "$ref" || die "$(_t "Version '%s' does not exist." "$ref")"
+  elif ! git -C "$REPO_ROOT" symbolic-ref -q HEAD >/dev/null; then
+    die "$(_t 'This installation is pinned to a release (%s): name the one to move to, e.g. prama-agent update %s' "$(git -C "$REPO_ROOT" describe --tags --always 2>/dev/null)" "$(git -C "$REPO_ROOT" tag -l 'v*' --sort=-v:refname | grep -v -- - | head -n 1)")"
   else git -C "$REPO_ROOT" pull -q --ff-only || die "$(_t 'Could not fast-forward the current branch (has it diverged?).')"; fi
   after=$(git -C "$REPO_ROOT" rev-parse --short HEAD)
   if [ "$before" = "$after" ]; then ok "$(_t 'You already have the latest version (v%s, %s).' "$VERSION" "$after")"

@@ -167,4 +167,5 @@ I18N+=(
   ['No terminal: Remote Control (--remote) on each agent; optional, %sprama-agent telegram setup%s.']='Sin terminal: Remote Control (--remote) en cada agente; opcional, %sprama-agent telegram setup%s.'
   ['Telegram is off (PRAMA_TELEGRAM=0). Turn it on: prama-agent telegram on']='Telegram está apagado (PRAMA_TELEGRAM=0). Enciéndelo: prama-agent telegram on'
   ["'%s' matches several sessions: %s"]="'%s' coincide con varias sesiones: %s"
+  ['This installation is pinned to a release (%s): name the one to move to, e.g. prama-agent update %s']='Esta instalación está fijada a una versión (%s): di a cuál pasar, p. ej. prama-agent update %s'
 )

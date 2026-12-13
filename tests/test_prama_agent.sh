@@ -631,6 +631,12 @@ pre=$(git -C "$ISO" rev-parse HEAD)
 out=$(PRAMA_SESSION=tp-iso-t-coord "$BIN" worktree merge tp-iso-t-claude --test 'echo junk >> app.txt; exit 1' 2>&1); rc=$?
 assert_true "merge --test undoes a merge that breaks the tests" "[ $rc -ne 0 ] && [ \"\$(cat '$ISO/app.txt')\" = base ]"
 assert_eq "…back to the exact commit from before the merge" "$pre" "$(git -C "$ISO" rev-parse HEAD)"
+# A message the worker has not received yet would land after its work did (multi-agent studies: the
+# ask was often unread when the work was committed).
+bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; prama_init >/dev/null 2>&1; queue_push tp-iso-t-claude "[TASK FROM tp-iso-t-coord]: also rename it"'
+out=$(PRAMA_SESSION=tp-iso-t-coord "$BIN" worktree merge tp-iso-t-claude --test true 2>&1); rc=$?
+assert_true "No merge while the worker has messages it has not received" "[ $rc -ne 0 ] && [[ \"\$out\" == *unread-ok* ]] && [ \"\$(cat '$ISO/app.txt')\" = base ]"
+rm -f "$STATE/bus/inbox/tp-iso-t-claude/new/"*.task
 out=$(PRAMA_SESSION=tp-iso-t-coord "$BIN" worktree merge tp-iso-t-claude --test true 2>&1); rc=$?
 assert_true "The coordinator merges a branch" "[ $rc -eq 0 ] && [ \"\$(cat '$ISO/app.txt')\" = one ]"
 "$BIN" fleet kill tp-iso-t-claude >/dev/null 2>&1
@@ -969,6 +975,9 @@ section "Installer"
 out=$(BASH_COMPLETION_USER_DIR="$TMP_ROOT/comp" PREFIX="$TMP_ROOT/inst" CONF_DIR="$TMP_ROOT/inst/etc" bash "$REPO_DIR/install.sh" 2>&1); rc=$?
 assert_true "install.sh from a clone links the commands" "[ $rc -eq 0 ] && [ -x '$TMP_ROOT/inst/bin/prama-agent' ]"
 assert_true "…creates config.env and a 0600 providers.env" "[ -f '$TMP_ROOT/inst/etc/config.env' ] && [ \"\$(stat -c %a '$TMP_ROOT/inst/etc/providers.env')\" = 600 ]"
+assert_contains "…speaks Spanish when asked" "Comandos enlazados" "$out"
+out=$(PRAMA_LANG='' LC_ALL='' LANG=C.UTF-8 BASH_COMPLETION_USER_DIR="$TMP_ROOT/comp" PREFIX="$TMP_ROOT/inst" CONF_DIR="$TMP_ROOT/inst/etc" bash "$REPO_DIR/install.sh" 2>&1)
+assert_contains "…and English otherwise" "Commands linked in" "$out"
 git clone -q --bare "$REPO_DIR" "$TMP_ROOT/remote.git" 2>/dev/null
 out=$(cat "$REPO_DIR/install.sh" | BASH_COMPLETION_USER_DIR="$TMP_ROOT/comp" PRAMA_REPO_URL="$TMP_ROOT/remote.git" PRAMA_HOME="$TMP_ROOT/boot/src" \
       PREFIX="$TMP_ROOT/boot" CONF_DIR="$TMP_ROOT/boot/etc" bash 2>&1); rc=$?
@@ -1072,6 +1081,14 @@ out=$(PRAMA_SESSION=tp-tex "$BIN" claude beta --bg --name tp-rogue 2>&1); rc=$?
 assert_true "…nor launch outside its zone" "[ $rc -ne 0 ] && ! $P has-session -t =tp-rogue 2>/dev/null"
 out=$(PRAMA_SESSION=tp-tex "$BIN" fleet spawn agy alpha -- --mode auto 2>&1); rc=$?
 assert_true "An ask agent cannot pass agy's --mode auto" "[ $rc -ne 0 ] && [[ \"\$out\" == *--mode* ]]"
+for f in --mcp-config=x.json --plugin-dir --add-dir=/ --agents --setting-sources=user; do
+  out=$(PRAMA_SESSION=tp-tex "$BIN" fleet spawn claude alpha -- "$f" 2>&1); rc=$?
+  assert_true "…nor $f (MCP servers, plugin hooks, directories, subagents, setting sources)" "[ $rc -ne 0 ] && [[ \"\$out\" == *'${f%%=*}'* ]]"
+done
+printf 'AGENT=claude\nMCP_CONFIG=mcp.json\n' > "$XDG_CONFIG_HOME/prama-agent/presets/withmcp.env"
+out=$(PRAMA_SESSION=tp-tex "$BIN" fleet spawn claude alpha --preset withmcp 2>&1); rc=$?
+assert_true "…nor launch with a preset that brings in MCP servers" "[ $rc -ne 0 ] && [[ \"\$out\" == *MCP_CONFIG* ]]"
+rm -f "$XDG_CONFIG_HOME/prama-agent/presets/withmcp.env"
 out=$("$BIN" claude alpha --bg --name tp-cockpit-x 2>&1); rc=$?
 assert_true "Names prama reserves for its own sessions are refused" "[ $rc -ne 0 ] && ! $P has-session -t =tp-cockpit-x 2>/dev/null"
 printf '%s\0' --dangerously-skip-permissions > "$STATE/bus/state/tp-args.args"
@@ -1895,6 +1912,74 @@ assert_eq "Display width counts emoji as 2 columns" $'2\n5\n3' "$out"
 out=$(bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; source "'"$REPO_DIR"'/lib/ui.sh"; W=30; IS_COMPACT=1; box_top "🤝 título largo de prueba" "x"; box_row "" "📱 hola"; box_bottom "fin"')
 widths=$(while IFS= read -r l; do bash -c 'source "'"$REPO_DIR"'/lib/ui.sh"; str_width "$1"' _ "$l"; echo; done <<< "$out" | sort -u)
 assert_eq "Box lines are all the same display width" "31" "$widths"
+
+section "Workplace and guard rails (v6.18)"
+cfg="$XDG_CONFIG_HOME/prama-agent/config.env"
+chmod 666 "$cfg"
+out=$("$BIN" zones 2>&1)
+assert_contains "A config file others can write is not run" "chmod go-w" "$out"
+chmod 664 "$cfg"
+out=$("$BIN" zones 2>&1)
+assert_not_contains "…writable by the user's own group is fine (umask 002)" "chmod go-w" "$out"
+chmod 600 "$cfg"; mv "$cfg" "$cfg.real"; ln -s "$cfg.real" "$cfg"
+out=$("$BIN" zones 2>&1)
+assert_true "…and so is a config that is a link (dotfiles)" "[[ \"\$out\" != *'chmod go-w'* && \"\$out\" == *alpha* ]]"
+rm -f "$cfg"; mv "$cfg.real" "$cfg"
+mkdir -p "$TMP_ROOT/sysconf"; printf 'PRAMA_ALLOW_YOLO=0\n' > "$TMP_ROOT/sysconf/config.env"; chmod 644 "$TMP_ROOT/sysconf/config.env"
+printf 'PRAMA_ALLOW_YOLO=1\n' >> "$cfg"
+out=$(PRAMA_SYSTEM_CONFIG_DIR="$TMP_ROOT/sysconf" "$BIN" claude alpha --bg --yolo --name tp-wy 2>&1); rc=$?
+assert_true "The host's PRAMA_ALLOW_YOLO=0 holds over the user's config" "[ $rc -ne 0 ] && ! $P has-session -t =tp-wy 2>/dev/null"
+sed -i '/^PRAMA_ALLOW_YOLO=1$/d' "$cfg"
+printf 'PRAMA_ALLOW_YOLO=1\nsys_yolo=\nHOST_ALLOW_YOLO=\n_PRAMA_HOST_CFG=/nonexistent\n' >> "$cfg"
+out=$(PRAMA_SYSTEM_CONFIG_DIR="$TMP_ROOT/sysconf" "$BIN" claude alpha --bg --yolo --name tp-wy2 2>&1); rc=$?
+assert_true "…even when the user's config rewrites prama's own variables" "[ $rc -ne 0 ] && ! $P has-session -t =tp-wy2 2>/dev/null"
+sed -i '/^PRAMA_ALLOW_YOLO=1$/d; /^sys_yolo=$/d; /^HOST_ALLOW_YOLO=$/d; /^_PRAMA_HOST_CFG=/d' "$cfg"
+printf 'PRAMA_ALLOW_YOLO=1\n' > "$TMP_ROOT/sysconf/config.env"; chmod 666 "$TMP_ROOT/sysconf/config.env"
+out=$(PRAMA_SYSTEM_CONFIG_DIR="$TMP_ROOT/sysconf" "$BIN" claude alpha --bg --yolo --name tp-wy3 2>&1); rc=$?
+assert_true "A host config others can write is not run, and its policy turns strictest (no yolo)" \
+  "[ $rc -ne 0 ] && [[ \"\$out\" == *'chmod go-w'* ]] && ! $P has-session -t =tp-wy3 2>/dev/null"
+out=$(PRAMA_SYSTEM_CONFIG_DIR="$TMP_ROOT/sysconf" bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; prama_load_config 2>/dev/null; profile_allowed openrouter && echo allowed || echo denied')
+assert_eq "…and only the default provider" "denied" "$out"
+printf 'export PRAMA_PROFILES="default glm" # host\nPRAMA_ALLOW_YOLO=yes\n' > "$TMP_ROOT/sysconf/config.env"; chmod 644 "$TMP_ROOT/sysconf/config.env"
+out=$(PRAMA_SYSTEM_CONFIG_DIR="$TMP_ROOT/sysconf" bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; prama_load_config 2>/dev/null; PRAMA_PROFILES=""
+  for p in glm openrouter; do profile_allowed $p && echo "$p:y" || echo "$p:n"; done; perm_allowed yolo && echo yolo:y || echo yolo:n' | tr '\n' ' ')
+assert_eq "The host's lines are read as data (quotes, export, comments)" "glm:y openrouter:n yolo:y " "$out"
+rm -rf "$TMP_ROOT/sysconf"
+mkdir -p "$TMP_ROOT/badstat"; printf '#!/bin/sh\necho "  File: x"\necho "Device: 0"\nexit 1\n' > "$TMP_ROOT/badstat/stat"; chmod +x "$TMP_ROOT/badstat/stat"
+out=$(PATH="$TMP_ROOT/badstat:$PATH" "$BIN" zones 2>&1)
+assert_true "A stat that answers something else ignores the config, without a shell error" \
+  "[[ \"\$out\" == *'chmod go-w'* && \"\$out\" != *'syntax error'* && \"\$out\" != *'value too great'* ]]"
+rm -rf "$TMP_ROOT/badstat"
+out=$(bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; prama_init >/dev/null 2>&1; bus_event assign tp-a tp-b "use token=abcd1234efgh5678 and sk-ant-abcdefghijklmnop0123"; tail -n 1 "$PRAMA_BUS_DIR/events.jsonl"')
+assert_true "The bus log keeps no secrets" "[[ \"\$out\" == *'token=***'* && \"\$out\" != *abcd1234efgh5678* && \"\$out\" != *sk-ant-abcdef* ]]"
+out=$(bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; prama_init >/dev/null 2>&1; head -c 3000 /dev/zero | tr "\0" x >> "$PRAMA_BUS_DIR/events.jsonl"; PRAMA_EVENTS_MAX_KB=1 events_rotate; [ -s "$PRAMA_BUS_DIR/events.jsonl.1" ] && [ ! -s "$PRAMA_BUS_DIR/events.jsonl" ] && echo rotated')
+assert_eq "The bus log rotates past its size" "rotated" "$out"
+mock_ctl tp-pane interactive; "$BIN" claude alpha --bg --name tp-pane >/dev/null
+wait_for 5 "$P capture-pane -p -t '=tp-pane:' | grep -q MOCK_AGENT"
+pane=$($P display-message -p -t '=tp-pane:' '#{pane_id}')
+out=$(env -u PRAMA_SESSION TMUX="$($P display-message -p '#{socket_path}'),1,0" TMUX_PANE="$pane" bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; prama_init >/dev/null 2>&1; prama_resolve_caller; echo "${PRAMA_SESSION:-operator}"')
+assert_eq "A process detached from an agent's pane is still that agent" "tp-pane" "$out"
+out=$(env -u PRAMA_SESSION TMUX="/tmp/not-prama-socket,1,0" TMUX_PANE="$pane" bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; prama_init >/dev/null 2>&1; prama_resolve_caller; echo "${PRAMA_SESSION:-operator}"')
+assert_eq "…but the same pane id on the user's own tmux is the operator" "operator" "$out"
+"$BIN" stop tp-pane >/dev/null 2>&1
+WH="$TMP_ROOT/workhome"; mkdir -p "$WH/proj"; git -C "$WH/proj" init -q
+wenv=(env HOME="$WH" XDG_CONFIG_HOME="$WH/.config" XDG_STATE_HOME="$WH/.state" PRAMA_STATE_HOME="$WH/.state/prama-agent" PRAMA_SYSTEM_CONFIG_DIR=)
+out=$("${wenv[@]}" "$BIN" setup --profile work --zone app="$WH/proj" 2>&1); rc=$?
+"${wenv[@]}" "$BIN" setup --profile work >/dev/null 2>&1
+wc=$(cat "$WH/.config/prama-agent/config.env")
+assert_true "setup --profile work: one block (applied twice), Claude only, no yolo, merges as PRs" \
+  "[ $rc -eq 0 ] && [ \"\$(grep -c '^# >>> prama work profile' <<< \"\$wc\")\" = 1 ] && [[ \"\$wc\" == *'AGENTS=(claude)'* && \"\$wc\" == *'PRAMA_ALLOW_YOLO=0'* && \"\$wc\" == *'PRAMA_MERGE_MODE=\"pr\"'* ]]"
+assert_contains "…with the zones it was given" "app" "$("${wenv[@]}" "$BIN" zones 2>&1)"
+out=$("${wenv[@]}" "$BIN" theme light 2>&1; stat -c %a "$WH/.config/prama-agent/config.env")
+assert_true "Later settings keep the config private (the profile is not dropped by umask 002)" "[[ \"\$out\" == *600 ]]"
+out=$("${wenv[@]}" "$BIN" setup --profile 2>&1); rc=$?
+assert_true "setup --profile without a value is an error, not the wizard" "[ $rc -ne 0 ] && [[ \"\$out\" == *--profile* ]]"
+sed -i '/^# <<< prama work profile/d' "$WH/.config/prama-agent/config.env"; printf 'MINE=1\n' >> "$WH/.config/prama-agent/config.env"
+out=$("${wenv[@]}" "$BIN" setup --profile work 2>&1); rc=$?
+assert_true "A work-profile block without its end line is refused, nothing after it lost" \
+  "[ $rc -ne 0 ] && [[ \"\$out\" == *'<<< prama work profile'* ]] && grep -q '^MINE=1$' '$WH/.config/prama-agent/config.env'"
+assert_contains "The coordinator is told to split by context, not by role" "Divide por contexto" \
+  "$(bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; source "'"$REPO_DIR"'/lib/roles.sh"; build_role_system_prompt coordinator s z')"
 
 section "Hygiene"
 if grep -rIiE "BEGIN (RSA |OPENSSH )?PRIVATE KEY|ghp_[A-Za-z0-9]{20}|sk-[a]nt-[A-Za-z0-9]{10}" "$REPO_DIR/bin" "$REPO_DIR/lib" "$REPO_DIR/config" "$REPO_DIR/README.md" >/dev/null 2>&1; then

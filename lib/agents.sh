@@ -418,11 +418,24 @@ _launch_check_caller() {
   [ "$cp" = yolo ] && return 0
   for a in ${PASS[@]+"${PASS[@]}"}; do
     case $a in
-      # claude, agy (--mode auto|accept-edits), opencode (--auto)
-      *dangerously*|--yolo*|--permission-mode*|--approval-mode*|--allowedTools*|--allowed-tools*|--settings*|--mode|--mode=*|--auto|--auto=*)
+      # claude, agy (--mode auto|accept-edits), opencode (--auto). MCP servers, plugins (their hooks),
+      # extra directories and subagent definitions run or reach things without a permission prompt;
+      # fewer setting sources drop the project's deny rules.
+      *dangerously*|--yolo*|--permission-mode*|--approval-mode*|--allowedTools*|--allowed-tools*|--settings*|--setting-sources*|--mode|--mode=*|--auto|--auto=*|\
+      --mcp-config*|--strict-mcp-config*|--plugin-dir*|--add-dir*|--agents*|--permission-prompt-tool*)
         warn "$(_t "An agent cannot pass '%s' to the agent it launches." "$a")"; return 1 ;;
     esac
   done
+  # A preset is a file anyone with the account can write: what it pre-approves or brings in (tools,
+  # MCP servers, plugins, directories) is the operator's to give, not an agent's.
+  if [ -n "${PRESET:-}" ] && preset_load "$PRESET" >/dev/null 2>&1; then
+    local k
+    for k in ALLOWED_TOOLS MCP_CONFIG PLUGIN_DIRS SKILLS_DIR ADD_DIRS AGENTS_FILE; do
+      if [ -n "${PRESET_KV[$k]:-}" ]; then
+        warn "$(_t "Preset '%s' sets %s: only the operator launches it (or an agent in yolo)." "$PRESET" "$k")"; return 1
+      fi
+    done
+  fi
   return 0
 }
 

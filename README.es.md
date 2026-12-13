@@ -151,6 +151,8 @@ flowchart LR
 - **[En un servidor compartido o de producción](docs/HARDENING.es.md)**: qué protegen las barandas y
   qué no, y una configuración endurecida (sin yolo, solo proveedores permitidos, pull requests, sin
   pantallas en Telegram).
+- **[Instalado por un agente, para el trabajo](docs/AGENT-INSTALL.es.md)**: una sesión de Claude Code
+  instala prama con el perfil de trabajo (solo Claude, sin yolo, pull requests) y te lo entrega.
 - [Hoja de ruta](docs/ROADMAP.md) · [Cambios](CHANGELOG.md) · [Contribuir](CONTRIBUTING.md) ·
   [Seguridad](SECURITY.md)
 

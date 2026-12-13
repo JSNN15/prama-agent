@@ -148,6 +148,8 @@ flowchart LR
 - **[On a shared or production host](docs/HARDENING.md)**: what the guard rails do and do not
   protect, and a hardened configuration (no yolo, allowed providers only, pull requests, no screens on
   Telegram).
+- **[Installed by an agent, for work](docs/AGENT-INSTALL.md)**: a Claude Code session installs prama
+  with the work profile (only Claude, no yolo, pull requests) and hands it over to you.
 - [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) ·
   [Security](SECURITY.md)
 

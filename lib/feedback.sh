@@ -20,21 +20,7 @@ FEEDBACK_MAX_OPEN=${PRAMA_FEEDBACK_MAX_OPEN:-50}
 feedback_dir() { printf '%s/feedback' "$PRAMA_STATE_HOME"; }
 
 # _feedback_redact <text> → text with secrets replaced by ***
-_feedback_redact() {
-  local t=$1 v name
-  # Values of loaded secrets (providers.env, telegram), longest first is not needed: exact values.
-  while IFS= read -r name; do
-    v=${!name:-}
-    (( ${#v} >= 8 )) && t=${t//"$v"/***}
-  done < <(compgen -v | grep -E '(_API_KEY|_TOKEN|_SECRET|_PASSWORD|^TG_TOKEN)$' || true)
-  printf '%s' "$t" | sed -E \
-    -e 's/(sk-(ant-)?[A-Za-z0-9_-]{16,})/***/g' \
-    -e 's/(gh[pousr]_[A-Za-z0-9]{20,})/***/g' \
-    -e 's/(xox[abpr]-[A-Za-z0-9-]{10,})/***/g' \
-    -e 's/([0-9]{6,}:[A-Za-z0-9_-]{30,})/***/g' \
-    -e 's/(AIza[0-9A-Za-z_-]{30,})/***/g' \
-    -e 's/((api[_-]?key|token|secret|password)["'\'' ]*[:=][ "'\'']*)[^ "'\'',;]{8,}/\1***/Ig'
-}
+_feedback_redact() { redact_text "$1"; }
 
 _feedback_valid_id() { [[ "$1" =~ ^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$ ]]; }
 

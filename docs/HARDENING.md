@@ -38,7 +38,10 @@ Real isolation comes from the operating system: a dedicated user, a container or
    branch and open a pull request against the team's base (it needs `gh`, signed in), so your CI and
    your review decide. The zone's checkout is never written.
 4. **No YOLO on this host**: `PRAMA_ALLOW_YOLO=0` refuses `--yolo` everywhere (CLI, menu, fleet API,
-   restarts of agents saved as yolo) and overrides `PRAMA_SKIP_PERMISSIONS=1`.
+   restarts of agents saved as yolo) and overrides `PRAMA_SKIP_PERMISSIONS=1`. Set it in
+   `/etc/prama-agent/config.env` (root-owned, `chmod 644`) as a plain line: prama reads that line as data,
+   so no user's config can undo it, and a host file others can write is not run and turns its policy to
+   the strictest one.
 5. **Only the providers you are allowed to use**: list the agents in `AGENTS=(claude)`, leave
    `PRAMA_EXPERIMENTAL` unset (opencode talks to OpenRouter) and set `PRAMA_PROFILES="default"` so no
    agent can be pointed at another endpoint (OpenRouter, DeepSeek, GLM). Free tiers often keep prompts
@@ -55,6 +58,8 @@ Real isolation comes from the operating system: a dedicated user, a container or
    to, a tool that launches many agents needs that approval too.
 
 ## A hardened `config.env`
+
+`prama-agent setup --profile work` writes most of this for you (see [AGENT-INSTALL.md](AGENT-INSTALL.md)).
 
 ```bash
 # Agents and providers

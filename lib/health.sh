@@ -645,6 +645,7 @@ watchdog_tick() {
     _watch_closed
     declare -F cockpit_publish_viewers >/dev/null && cockpit_publish_viewers   # a cockpit closed meanwhile
   fi
+  (( full )) && events_rotate
   W_NAMES=$names
   # The assistant the status bar calls the operator to: gone, or already found by them.
   if [ -n "$wa" ]; then

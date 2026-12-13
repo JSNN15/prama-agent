@@ -9,4 +9,6 @@ I18N+=(
   [' agents · ↵ go · Esc close ']=' agentes · ↵ ir · Esc cerrar '
   ['%s agents · %s cockpit']='%s agentes · %s cockpit'
   ['%s agents · %s cockpit · Ctrl+b ? keys']='%s agentes · %s cockpit · Ctrl+b ? teclas'
+  ['Ignored %s: it must belong to you or root and be writable only by its owner (chmod go-w).']='Se ignoró %s: debe ser tuyo o de root y solo su dueño puede escribirlo (chmod go-w).'
+  ['Until %s is fixed, its policy applies at its strictest: no yolo, only the default provider.']='Hasta que se corrija %s, su política se aplica en su forma más estricta: sin yolo y solo el proveedor por defecto.'
 )

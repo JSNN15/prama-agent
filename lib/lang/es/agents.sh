@@ -36,4 +36,5 @@ I18N+=(
   ['An agent cannot pass '\''%s'\'' to the agent it launches.']='Un agente no puede pasarle '\''%s'\'' al agente que lanza.'
   ['These are your standing instructions for this session (prama sends them as your first message). Reply only "OK" and wait for tasks.']='Estas son tus instrucciones permanentes para esta sesión (prama las envía como tu primer mensaje). Responde solo "OK" y espera tareas.'
   [''\''%s'\'' is a name prama reserves for its own sessions.']=''\''%s'\'' es un nombre que prama reserva para sus propias sesiones.'
+  ['Preset '\''%s'\'' sets %s: only the operator launches it (or an agent in yolo).']='El preset '\''%s'\'' define %s: solo lo lanza el operador (o un agente en yolo).'
 )

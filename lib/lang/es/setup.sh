@@ -79,4 +79,11 @@ I18N+=(
   ['architecture']='arquitectura'
   ['a team']='un equipo'
   ['Phone: Remote Control (--remote) and mosh (%s); optional, Telegram (prama-agent telegram setup)']='Celular: Remote Control (--remote) y mosh (%s); opcional, Telegram (prama-agent telegram setup)'
+  ['Claude Code is not installed: the work profile uses only claude (see docs/AGENT-INSTALL.md).']='Claude Code no está instalado: el perfil de trabajo usa solo claude (ver docs/AGENT-INSTALL.es.md).'
+  ['Could not write %s']='No se pudo escribir %s'
+  ['Work profile written to %s']='Perfil de trabajo escrito en %s'
+  ['Zone '\''%s'\'': use --zone <name>=<path>']='Zona '\''%s'\'': usa --zone <nombre>=<ruta>'
+  ['Usage: prama-agent setup [--check] [--profile work [--zone <name>=<path>]…]']='Uso: prama-agent setup [--check] [--profile work [--zone <nombre>=<ruta>]…]'
+  ["%s has a work-profile block without its end line ('# <<< prama work profile'): fix it, then apply the profile again."]="%s tiene un bloque del perfil de trabajo sin su línea final ('# <<< prama work profile'): corrígelo y aplica el perfil de nuevo."
+  ['Unknown profile: '\''%s'\'' (available: work)']='Perfil desconocido: '\''%s'\'' (disponible: work)'
 )

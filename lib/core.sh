@@ -92,13 +92,80 @@ ensure_private_dir() {
   chmod 700 "$d" 2>/dev/null || true
 }
 
+# The host's config, fixed before any config file runs (a sourced file could change CONFIG_FILES).
+[ -v _PRAMA_HOST_CFG ] || declare -gr _PRAMA_HOST_CFG=${PRAMA_SYSTEM_CONFIG_DIR:+$PRAMA_SYSTEM_CONFIG_DIR/config.env}
+HOST_ALLOW_YOLO='' HOST_PROFILES=''
+
+# _cfg_plain <file> <KEY> → the value of the last plain "KEY=value" line, read as data (never run).
+_cfg_plain() {
+  local line v='' found=1
+  while IFS= read -r line || [ -n "$line" ]; do
+    [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?$2=(.*)$ ]] || continue
+    v=${BASH_REMATCH[2]} found=0
+    [[ "$v" =~ ^\"([^\"]*)\"[[:space:]]*(#.*)?$ || "$v" =~ ^\'([^\']*)\'[[:space:]]*(#.*)?$ \
+       || "$v" =~ ^([^[:space:]#]*)[[:space:]]*(#.*)?$ ]] && v=${BASH_REMATCH[1]}
+  done < "$1"
+  printf '%s' "$v"
+  return $found
+}
+
+# _host_policy <read: 1 the host file was accepted, 0 it was ignored> → HOST_ALLOW_YOLO, HOST_PROFILES.
+# Read from the file itself, after every config ran: what a user's config.env does to variables cannot
+# loosen it. Ignored (others could write it), the host's policy is the strictest one, not none.
+_host_policy() {
+  local f=$_PRAMA_HOST_CFG v
+  HOST_ALLOW_YOLO='' HOST_PROFILES=''
+  [ -n "$f" ] && [ -f "$f" ] || return 0
+  if (( ! $1 )); then
+    HOST_ALLOW_YOLO=0 HOST_PROFILES=default
+    warn "$(_t 'Until %s is fixed, its policy applies at its strictest: no yolo, only the default provider.' "$f")"
+    return 0
+  fi
+  # 0 (or no/false/off) forbids yolo, and so does a value only bash could work out (an expression).
+  if v=$(_cfg_plain "$f" PRAMA_ALLOW_YOLO); then
+    case ${v,,} in 0|no|false|off|*'$'*|*'`'*|*'('*) HOST_ALLOW_YOLO=0 ;; esac
+  fi
+  if v=$(_cfg_plain "$f" PRAMA_PROFILES) && [ -n "$v" ]; then
+    [[ "$v" =~ ^[A-Za-z0-9_\ -]+$ ]] && HOST_PROFILES=$v || HOST_PROFILES=default
+  fi
+  return 0
+}
+
 prama_load_config() {
-  local cfg
-  # Config files are bash by design (documented); they must be owned by the user or root.
+  local cfg owner grp mode have=() host_ok=0
+  # Config files are bash by design (documented): one is read only when it belongs to this user or to
+  # root and nobody else can write it, or anyone who could would run code as you. Writable by its group
+  # is fine when that group is the user's own (umask 002 gives every file that on Debian/Ubuntu).
+  # One stat for all, following links (a config kept in a dotfiles repository).
+  for cfg in "${CONFIG_FILES[@]}" "${PROVIDER_FILES[@]}"; do [ -f "$cfg" ] && have+=("$cfg"); done
+  local -A ok=()
+  if (( ${#have[@]} )); then
+    local -a st=(stat -L -c '%u %g %a %n')
+    stat -c %u / >/dev/null 2>&1 || st=(stat -L -f '%u %g %Lp %N')   # BSD/macOS
+    while read -r owner grp mode cfg; do
+      [ -n "$cfg" ] || continue
+      if ! [[ "$owner" =~ ^[0-9]+$ && "$mode" =~ ^[0-7]+$ ]] \
+         || [[ "$owner" != 0 && "$owner" != "$EUID" ]] || (( 8#$mode & 8#002 )) \
+         || { (( 8#$mode & 8#020 )) && [ "$grp" != "${GROUPS[0]:-x}" ]; }; then
+        continue
+      fi
+      ok[$cfg]=1
+    done < <("${st[@]}" "${have[@]}" 2>/dev/null)
+    # Whatever stat did not vouch for is not run (unsafe, or an answer prama could not read).
+    for cfg in "${have[@]}"; do
+      [ -n "${ok[$cfg]:-}" ] || warn "$(_t 'Ignored %s: it must belong to you or root and be writable only by its owner (chmod go-w).' "$cfg")"
+    done
+  fi
+  [ -n "$_PRAMA_HOST_CFG" ] && [ -n "${ok[$_PRAMA_HOST_CFG]:-}" ] && host_ok=1
   for cfg in "${CONFIG_FILES[@]}" "${PROVIDER_FILES[@]}"; do
+    [ -n "${ok[$cfg]:-}" ] || continue
     # shellcheck disable=SC1090
-    [ -f "$cfg" ] && source "$cfg"
+    source "$cfg"
   done
+  # The host's word on yolo and providers holds over the user's file.
+  _host_policy "$host_ok"
+  [ -n "$HOST_ALLOW_YOLO" ] && PRAMA_ALLOW_YOLO=0
+  [ -n "$HOST_PROFILES" ] && PRAMA_PROFILES=$HOST_PROFILES
   # Re-derive paths in case config.env overrode their inputs.
   PRAMA_BUS_DIR="${PRAMA_BUS_DIR:-$PRAMA_STATE_HOME/bus}"
   PRAMA_TMUX_CONF="${PRAMA_TMUX_CONF:-$PRAMA_STATE_HOME/tmux.conf}"
@@ -367,12 +434,12 @@ prama_resolve_caller() {
   local panes pid s stat i
   # Only the pane prama started for the agent counts: a shell the operator opens in another window
   # of that session is still the operator.
-  panes=$(tmx list-panes -a -F '#{pane_pid} #{session_name} #{pane_start_command}' 2>/dev/null) || return 0
+  panes=$(tmx list-panes -a -F '#{pane_pid} #{pane_id} #{session_name} #{pane_start_command}' 2>/dev/null) || return 0
   [ -n "$panes" ] || return 0
-  local -A owner=()
-  local cmd
-  while read -r pid s cmd; do
-    [[ "$pid" =~ ^[0-9]+$ ]] && [[ "$cmd" == *--internal-runner* ]] && ! is_internal_session "$s" && owner[$pid]=$s
+  local -A owner=() by_pane=()
+  local cmd pane
+  while read -r pid pane s cmd; do
+    [[ "$pid" =~ ^[0-9]+$ ]] && [[ "$cmd" == *--internal-runner* ]] && ! is_internal_session "$s" && owner[$pid]=$s by_pane[$pane]=$s
   done <<< "$panes"
   pid=$$
   for (( i = 0; i < 64 && pid > 1; i++ )); do
@@ -384,12 +451,23 @@ prama_resolve_caller() {
       fi
       return 0
     fi
-    IFS= read -r stat < "/proc/$pid/stat" 2>/dev/null || return 0
+    IFS= read -r stat < "/proc/$pid/stat" 2>/dev/null || break
     stat=${stat##*) }        # the command name may hold spaces and parentheses
     stat=${stat#* }          # drop the state field: "<ppid> <pgrp> …"
     pid=${stat%% *}
-    [[ "$pid" =~ ^[0-9]+$ ]] || return 0
+    [[ "$pid" =~ ^[0-9]+$ ]] || break
   done
+  # Detached from its pane (setsid, a double fork: the parents end at PID 1), a process still carries the
+  # pane tmux started it in. Unsetting that too is possible: these are guard rails (SECURITY.md).
+  # Pane ids are per server: the pane counts only if $TMUX names prama's server, not the user's own tmux.
+  if [ -n "${TMUX_PANE:-}" ] && [ -n "${by_pane[$TMUX_PANE]:-}" ] && [ -n "${TMUX:-}" ] \
+     && [ "${TMUX%%,*}" = "$(tmx display-message -p '#{socket_path}' 2>/dev/null)" ]; then
+    s=${by_pane[$TMUX_PANE]}
+    if [ "${PRAMA_SESSION:-}" != "$s" ]; then
+      PRAMA_CALLER_MISMATCH=${PRAMA_SESSION:-<unset>}
+      export PRAMA_SESSION=$s
+    fi
+  fi
   return 0
 }
 
@@ -397,7 +475,7 @@ prama_resolve_caller() {
 perm_rank() { case $1 in plan) echo 0 ;; ask) echo 1 ;; yolo) echo 2 ;; *) echo 1 ;; esac; }
 
 # perm_allowed <mode> → 1 if this host's policy allows it (PRAMA_ALLOW_YOLO=0 forbids yolo).
-perm_allowed() { [ "$1" != yolo ] || [ "${PRAMA_ALLOW_YOLO:-1}" != 0 ]; }
+perm_allowed() { [ "$1" != yolo ] || { [ "${PRAMA_ALLOW_YOLO:-1}" != 0 ] && [ -z "${HOST_ALLOW_YOLO:-}" ]; }; }
 
 # profile_canonical <name> → the profile's canonical name (aliases: or, zai, router, ccr, native).
 profile_canonical() {
@@ -410,7 +488,9 @@ profile_canonical() {
 # profile_allowed <name> → 0 if PRAMA_PROFILES (when set) lists it. default is always allowed.
 profile_allowed() {
   local p; p=$(profile_canonical "$1")
-  [ "$p" = default ] || [ -z "${PRAMA_PROFILES:-}" ] || [[ " $PRAMA_PROFILES " == *" $p "* ]]
+  [ "$p" = default ] && return 0
+  [ -z "${HOST_PROFILES:-}" ] || [[ " $HOST_PROFILES " == *" $p "* ]] || return 1
+  [ -z "${PRAMA_PROFILES:-}" ] || [[ " $PRAMA_PROFILES " == *" $p "* ]]
 }
 
 # terminal_notify <text> [session] — a bell and an OSC 9 notification (terminals that do not know it
@@ -979,17 +1059,70 @@ json_escape() {
 }
 
 # bus_event <event> <from> <to> <text> [rc]
+# redact_text <text> → the text without secrets: values of the secrets prama loaded (providers.env,
+# telegram) and anything shaped like a key or token. Used for the bus log, memory and bug reports.
+# redact_into <text> → RT (no subshell: bus_event runs it for every message); redact_text prints it.
+declare -ga REDACT_VALS=()
+REDACT_READY=0
+redact_into() {
+  local t=$1 v name
+  if (( ! REDACT_READY )); then
+    REDACT_READY=1
+    while read -r _ _ name; do
+      name=${name%%=*}
+      [[ "$name" =~ (_API_KEY|_TOKEN|_SECRET|_PASSWORD)$ ]] || continue
+      v=${!name:-}
+      (( ${#v} >= 8 )) && REDACT_VALS+=("$v")
+    done < <(declare -p 2>/dev/null | grep -E '^declare -[-a-zA-Z]* [A-Za-z0-9_]*(_API_KEY|_TOKEN|_SECRET|_PASSWORD)=')
+  fi
+  for v in ${REDACT_VALS[@]+"${REDACT_VALS[@]}"}; do t=${t//"$v"/***}; done
+  # Nothing shaped like a secret: no sed to run (the common case).
+  if [[ ! "$t" =~ (sk-|gh[pousr]_|github_pat_|xox[abpr]-|AIza|AKIA|[Bb]earer\ |[0-9]{6,}:|([Aa][Pp][Ii][_-]?[Kk][Ee][Yy]|[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd])[\"\' ]*[:=]) ]]; then
+    RT=$t; return 0
+  fi
+  RT=$(printf '%s' "$t" | sed -E \
+    -e 's/(sk-(ant-)?[A-Za-z0-9_-]{16,})/***/g' \
+    -e 's/(github_pat_[A-Za-z0-9_]{20,})/***/g' \
+    -e 's/(AKIA[0-9A-Z]{16})/***/g' \
+    -e 's/([Bb]earer )[A-Za-z0-9._~+\/=-]{16,}/\1***/g' \
+    -e 's/(gh[pousr]_[A-Za-z0-9]{20,})/***/g' \
+    -e 's/(xox[abpr]-[A-Za-z0-9-]{10,})/***/g' \
+    -e 's/([0-9]{6,}:[A-Za-z0-9_-]{30,})/***/g' \
+    -e 's/(AIza[0-9A-Za-z_-]{30,})/***/g' \
+    -e 's/((api[_-]?key|token|secret|password)["'\'' ]*[:=][ "'\'']*)[^ "'\'',;]{8,}/\1***/Ig')
+}
+redact_text() { local RT; redact_into "$1"; printf '%s' "$RT"; }
+
+# The bus log keeps the newest PRAMA_EVENTS_MAX_KB (20 MB) and one older file: called by the
+# watchdog's full passes, never on the hot path. Readers follow the file by name (tail -F).
+events_rotate() {
+  local f="$PRAMA_BUS_DIR/events.jsonl" max=${PRAMA_EVENTS_MAX_KB:-20480} kb
+  [[ "$max" =~ ^[0-9]+$ ]] && (( max > 0 )) || return 0
+  [ -f "$f" ] || return 0
+  kb=$(du -k "$f" 2>/dev/null | cut -f1)
+  [[ "$kb" =~ ^[0-9]+$ ]] && (( kb > max )) || return 0
+  {
+    command -v flock >/dev/null 2>&1 && flock 9
+    mv -f "$f" "$f.1" && : > "$f" && chmod 600 "$f" 2>/dev/null
+  } 9>>"$f"
+  return 0
+}
+
 bus_event() {
   local ev=$1 from=$2 to=$3 text=$4 rc=${5:-}
-  local line
+  local line RT
+  redact_into "$text"; text=$RT
   line=$(printf '{"ts":"%s","event":"%s","from":"%s","to":"%s","text":"%s"%s}' \
     "$(date -Iseconds)" "$(json_escape "$ev")" "$(json_escape "$from")" "$(json_escape "$to")" \
     "$(json_escape "$text")" "${rc:+,\"rc\":$rc}")
   # flock keeps concurrent writers from interleaving long lines
+  local f="$PRAMA_BUS_DIR/events.jsonl"
   {
     command -v flock >/dev/null 2>&1 && flock 9
-    printf '%s\n' "$line" >&9
-  } 9>>"$PRAMA_BUS_DIR/events.jsonl"
+    # Rotated while this writer waited for the lock: the line belongs in the new file.
+    if [ -e "$f" ] && ! [ /dev/fd/9 -ef "$f" ]; then printf '%s\n' "$line" >> "$f"
+    else printf '%s\n' "$line" >&9; fi
+  } 9>>"$f"
 }
 
 # ── Process telemetry (one ps snapshot shared by every helper) ──────────────

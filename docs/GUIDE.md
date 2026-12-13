@@ -506,17 +506,39 @@ Design guarantees (details in [docs/ARCHITECTURE.md](ARCHITECTURE.md)):
 - A reader cannot ask to leave plan mode (Claude: without `ExitPlanMode`), and the plan approval
   counts as a dialog: nothing is typed over it, and no agent can answer it.
 - **An agent never grants more than it has.** It cannot launch or edit another agent with more
-  permissions than its own, nor pass a permission flag to the CLI it launches.
+  permissions than its own, nor pass the CLI it launches a permission flag or anything that runs or
+  reaches things without a prompt (`--mcp-config`, `--plugin-dir`, `--add-dir`, `--agents`, `--setting-sources`), nor use a
+  preset that pre-approves tools or brings those in: that is the operator's to give.
+- **Configuration files run only when they are safe:** owned by you or root and not writable by others
+  (by their group only when it is your own group; anything else is ignored, with a warning).
+- **The host's word holds:** what `/etc/prama-agent/config.env` says about `PRAMA_ALLOW_YOLO=0` and
+  `PRAMA_PROFILES` is read from that file as plain `KEY=value` lines, after every config ran, so a user's
+  file cannot loosen it. If the host file is ignored (others can write it), its policy applies at its
+  strictest until it is fixed: no yolo, only the default provider. Like every rule here this is a guard
+  rail: an agent running as you can still change your files and its own CLI's settings.
+- **The bus log holds no secrets:** keys and tokens are replaced by `***`, and it keeps the newest
+  `PRAMA_EVENTS_MAX_KB` (20 MB) plus one older file.
+- **A merge waits for the worker's mail:** `worktree merge` refuses while the worker has messages it has
+  not received yet (a correction would land after its work did); `--unread-ok` merges anyway.
 - **Host policy:** `PRAMA_ALLOW_YOLO=0` refuses yolo everywhere, `PRAMA_PROFILES` lists the provider
   profiles allowed, `PRAMA_TG_SCREENS=0` keeps agent screens off Telegram, and `PRAMA_MERGE_MODE=pr`
   turns merges into pull requests. `prama-agent doctor` shows the policy in force.
 - **Roles are guard rails, not a sandbox.** Who may merge, change the plan or manage the fleet is
-  decided by the caller: the session of the pane the command runs under, else `PRAMA_SESSION`. Every
+  decided by the caller: the session of the pane the command runs under (or, for a process detached from
+  it, the pane tmux started it in), else `PRAMA_SESSION`. Every
   agent still runs as your user and could edit prama's files. The rules prevent mistakes; to contain a
   hostile agent, run the agents as a separate user, in a container or a VM. See
   [running prama on a shared or production host](HARDENING.md).
 
 Report vulnerabilities as described in [SECURITY.md](../SECURITY.md).
+
+### At work: the work profile
+
+`prama-agent setup --profile work [--zone <name>=<path>]…` configures a work machine in one step, without
+questions: only Claude, no yolo, no Remote Control, merges as pull requests, zones only where you name
+them, no `.env` copied into worktrees, no Telegram, at most 4 agents. It is one block in your
+`config.env`, replaced when applied again. A Claude Code session can do the whole installation for you
+by following [AGENT-INSTALL.md](AGENT-INSTALL.md); then you start `prama-agent` from your own terminal.
 
 ## Telegram (control from your phone)
 

@@ -6,6 +6,46 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [6.18.0] - 2026-12-13
+
+### Added
+- **A work profile, installed by an agent.** `prama-agent setup --profile work [--zone <name>=<path>]…`
+  configures a work machine without questions: only Claude, no yolo, no Remote Control, merges as pull requests,
+  zones only where named, no `.env` copied into worktrees, no Telegram, at most 4 agents (one block of the user's
+  `config.env`, replaced when applied again). [docs/AGENT-INSTALL.md](docs/AGENT-INSTALL.md) is written for a
+  Claude Code session to install a pinned release for the user, apply the profile, check it and hand over.
+
+### Changed
+- **The coordinator splits work by context, not by role** (Anthropic's guidance on multi-agent systems: every
+  handoff loses context, role splits spend more on coordination than on work). An executor gets a whole piece:
+  the change, its tests and its docs; small or tightly coupled work is done by the coordinator or given whole to
+  one executor; work across zones has one owner or a contract fixed first; a verifier needs explicit criteria,
+  and fix-and-verify rounds are capped. It no longer says to leave all implementation to executors.
+- **A merge waits for the worker's mail.** `worktree merge` refuses while the worker has messages it has not
+  received yet (a correction would land after its work did); `--unread-ok` merges anyway.
+
+### Security
+- An agent can no longer pass the CLI it launches `--mcp-config`, `--plugin-dir`, `--add-dir`, `--agents`,
+  `--permission-prompt-tool` (they run or reach things without a prompt) or `--setting-sources` (fewer
+  sources drop the project's deny rules), nor launch with a preset that
+  pre-approves tools or brings those in, unless it runs in yolo itself.
+- Configuration files run only when owned by the user or root and not writable by others (by their group only
+  when it is the user's own, as umask 002 leaves them; links are followed). prama writes its own config private.
+  If `stat` answers in a form prama does not know, the file is ignored rather than misread.
+- The host's `/etc/prama-agent/config.env` has the last word on `PRAMA_ALLOW_YOLO=0` and `PRAMA_PROFILES`:
+  those lines are read from the file as data after every config ran, so a user's `config.env` cannot undo
+  them by changing variables. A host file that is ignored (others can write it) applies its policy at its
+  strictest (no yolo, only the default provider) instead of none.
+- `setup --profile work` refuses a profile block that lost its end line instead of duplicating it.
+- A process detached from an agent's pane (`setsid`, a double fork) is still that agent: its `TMUX_PANE` names
+  it when its parents no longer do (only a pane of prama's own server counts).
+- The bus log replaces keys and tokens with `***` (API keys, bearer tokens, GitHub, AWS, Slack and Telegram
+  tokens, the values of loaded secrets) and rotates past `PRAMA_EVENTS_MAX_KB` (20 MB).
+- `prama-agent update` on an installation pinned to a release says which one to name, instead of failing.
+
+### Fixed
+- The installer speaks the user's language (`PRAMA_LANG` or `LANG`; English otherwise): it was Spanish only.
+
 ## [6.17.0] - 2026-12-12
 
 ### Fixed
