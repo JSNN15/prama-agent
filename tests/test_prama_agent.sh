@@ -1949,6 +1949,10 @@ printf 'export PRAMA_PROFILES="default glm" # host\nPRAMA_ALLOW_YOLO=yes\n' > "$
 out=$(PRAMA_SYSTEM_CONFIG_DIR="$TMP_ROOT/sysconf" bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; prama_load_config 2>/dev/null; PRAMA_PROFILES=""
   for p in glm openrouter; do profile_allowed $p && echo "$p:y" || echo "$p:n"; done; perm_allowed yolo && echo yolo:y || echo yolo:n' | tr '\n' ' ')
 assert_eq "The host's lines are read as data (quotes, export, comments)" "glm:y openrouter:n yolo:y " "$out"
+printf 'PRAMA_ALLOW_YOLO=1\n' > "$TMP_ROOT/sysconf/config.env"; chown nobody "$TMP_ROOT/sysconf/config.env" 2>/dev/null
+out=$(PRAMA_SYSTEM_CONFIG_DIR="$TMP_ROOT/sysconf" bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; prama_load_config; perm_allowed yolo && echo yolo:y || echo yolo:n' 2>&1)
+[ "$(stat -c %u "$TMP_ROOT/sysconf/config.env")" = 0 ] || assert_true "A host file not owned by root is not the host's word (strictest policy)" "[[ \"\$out\" == *yolo:n* ]]"
+chown 0 "$TMP_ROOT/sysconf/config.env"
 printf 'PRAMA_ALLOW_YOLO=0;\n' > "$TMP_ROOT/sysconf/config.env"
 out=$(PRAMA_SYSTEM_CONFIG_DIR="$TMP_ROOT/sysconf" bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; prama_load_config; perm_allowed yolo && echo yolo:y || echo yolo:n' 2>&1)
 assert_true "A policy line prama cannot read as data applies at its strictest, and says so" "[[ \"\$out\" == *yolo:n* && \"\$out\" == *PRAMA_ALLOW_YOLO* ]]"

@@ -35,8 +35,8 @@ All notable changes to this project are documented here. The format follows
   If `stat` answers in a form prama does not know, the file is ignored rather than misread.
 - The host's `/etc/prama-agent/config.env` has the last word on `PRAMA_ALLOW_YOLO=0` and `PRAMA_PROFILES`:
   those lines are read from the file as data after every config ran, so a user's `config.env` cannot undo
-  them by changing variables. A host file that is ignored (others than root's group can write it, or it cannot
-  be read), or a policy line that is not plain (`KEY=0;`, `declare -x …`), applies that policy at its strictest
+  them by changing variables. A host file that is ignored (not root's, writable beyond root's group, or
+  unreadable), or a policy line that is not plain (`KEY=0;`, `declare -x …`), applies that policy at its strictest
   (no yolo, only the default provider) instead of none. A user's `config.env` is still bash: see HARDENING.md
   for what does hold.
 - `setup --profile work` refuses a profile block that lost its end line instead of duplicating it.

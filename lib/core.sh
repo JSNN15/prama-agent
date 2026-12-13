@@ -162,9 +162,9 @@ prama_load_config() {
       [ -n "$cfg" ] || continue
       ! [[ "$owner" =~ ^[0-9]+$ && "$mode" =~ ^[0-7]+$ ]] && continue
       if [ -n "$sys" ] && [[ "$cfg" == "$sys"* ]]; then
-        # The host's files speak for the host: root's (or yours when you are root), and only root's
-        # group may write them. Your own group writing one would make the host's word yours.
-        [[ "$owner" == 0 || "$owner" == "$EUID" ]] || continue
+        # The host's files speak for the host: root's only, and only root's group may write them. A
+        # host file you (or your group) could write would make the host's word yours.
+        [ "$owner" = 0 ] || continue
         (( 8#$mode & 8#002 )) && continue
         (( 8#$mode & 8#020 )) && [ "$grp" != 0 ] && continue
       else
