@@ -2295,7 +2295,7 @@ assert_eq "…but only information for files that hold none" "info" "$(jq -r '.f
 out=$(PRAMA_LAUNCH=0 pv audit --json)
 assert_eq "audit recognises a context-only host: yolo is the same risk as any Claude Code session" "ok info" \
   "$(jq -r '[(.findings[] | select(.check=="launch") | .level), (.findings[] | select(.check=="yolo") | .level)] | join(" ")' <<< "$out")"
-assert_true "…reported, not hidden" "jq -e '.findings[] | select(.check==\"yolo\") | .detail | test(\"same risk\")' <<< '$out' >/dev/null"
+assert_contains "…reported, not hidden" "same risk" "$(jq -r '.findings[] | select(.check=="yolo") | .detail' <<< "$out")"
 mkdir -p "$EV/ahome/.claude"; printf '{}\n' > "$EV/ahome/.claude/settings.json"
 out=$(HOME="$EV/ahome" pv audit --json)
 assert_eq "isolatePeerMachines off on a host the map calls production is a warning" "warn" "$(jq -r '.findings[] | select(.check=="peer machines") | .level' <<< "$out")"
