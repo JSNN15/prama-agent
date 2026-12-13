@@ -2020,6 +2020,7 @@ sed -i '/^# <<< prama work profile/d' "$WH/.config/prama-agent/config.env"; prin
 out=$("${wenv[@]}" "$BIN" setup --profile work 2>&1); rc=$?
 assert_true "A work-profile block without its end line is refused, nothing after it lost" \
   "[ $rc -ne 0 ] && [[ \"\$out\" == *'<<< prama work profile'* ]] && grep -q '^MINE=1$' '$WH/.config/prama-agent/config.env'"
+sed -i '/^MINE=1$/i # <<< prama work profile' "$WH/.config/prama-agent/config.env"   # the block is whole again
 out=$("${wenv[@]}" "$BIN" setup --profile context 2>&1); rc=$?
 wc=$(cat "$WH/.config/prama-agent/config.env")
 assert_true "setup --profile context replaces the work profile: no launches, no copies, no yolo" \
