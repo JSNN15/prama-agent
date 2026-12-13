@@ -1556,7 +1556,7 @@ lwmerge() { PRAMA_SESSION=$LC "$BIN" worktree merge "$@" 2>&1; }
 pre=$(git -C "$LW" rev-parse HEAD)
 echo one > "$LWT/prama-m-claude/app.txt"; gitc "$LWT/prama-m-claude" commit -qam "x: one"
 DUR="$TMP_ROOT/during.txt"
-out=$(lwmerge "$LX" --test "{ git -C '$LW' rev-parse HEAD; cat '$LW/app.txt'; pwd; cat app.txt; cat .env; } > '$DUR'; exit 1"); rc=$?
+out=$(PRAMA_WORKTREE_COPY_FILES=".env" lwmerge "$LX" --test "{ git -C '$LW' rev-parse HEAD; cat '$LW/app.txt'; pwd; cat app.txt; cat .env; } > '$DUR'; exit 1"); rc=$?
 assert_true "A merge that breaks the tests does not land" "[ $rc -ne 0 ] && [ \"\$(git -C '$LW' rev-parse HEAD)\" = $pre ] && [ \"\$(cat '$LW/app.txt')\" = base ]"
 assert_contains "…and says where the full output is" ".integration.log" "$out"
 mapfile -t dur < "$DUR"
@@ -1564,7 +1564,7 @@ assert_eq "While the tests run, the base has not moved" "$pre" "${dur[0]}"
 assert_eq "…nor its checkout" "base" "${dur[1]}"
 assert_eq "They run in the repository's integration worktree" "$LWT/.integration" "${dur[2]}"
 assert_eq "…on the merged code" "one" "${dur[3]}"
-assert_eq "…with the files worktrees get copied" "SECRET=1" "${dur[4]}"
+assert_eq "…with the files worktrees get copied (PRAMA_WORKTREE_COPY_FILES)" "SECRET=1" "${dur[4]:-}"
 assert_contains "A failed merge is on record" "tests failed on a merge" "$(tail -n 1 "$STATE/bus/events.jsonl")"
 mkdir -p "$LWT/.integration/deps"; touch "$LWT/.integration/deps/x" "$LWT/.integration/stray.tmp"
 out=$(lwmerge "$LX" --test "[ ! -e stray.tmp ] && [ -e deps/x ]"); rc=$?
