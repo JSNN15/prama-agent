@@ -69,23 +69,28 @@ the operating system and the organisation's Claude Code policy.
 | An agent escalates its own permissions or adds tools | Agents cannot launch agents with more permissions than they have, nor with MCP servers, plugins, extra directories, setting sources or `--bare` | An agent can still run commands as the user: use a user without `sudo`/`docker` (`audit` checks) |
 | Prompt injection through the ecosystem map | Only short front-matter fields and notice titles reach a session's context, without control characters, framed as data from the map; production maps change by pull request | Anyone who can merge to the map can put text into every session's context: protect its default branch |
 | Prompt injection between hosts | prama gives agents no keys to other hosts; when an agent reads the inbox, other hosts' text is removed | Claude Code's messages between sessions on different machines are Claude Code's; `isolatePeerMachines: true` makes each one wait for approval |
+| Secrets copied into agents' branches | No file is copied into worktrees by default; `audit` warns when `PRAMA_WORKTREE_COPY_FILES` lists `.env`, keys or `.mcp.json` | A secret an agent writes into its branch is the repository's: review what it commits |
 | Secrets leaking into logs, the registry or the survey | Redaction of known key shapes and of the values prama loaded; the survey counts `.env` files without opening them and strips credentials from cron lines and remote URLs | Redaction is pattern-based: a secret with no recognisable shape can pass |
 | Code that changes under the person | Releases are tags with a tarball, `SHA256SUMS` and GitHub build provenance (`gh attestation verify`); `update` moves only to a version the person names; `audit` warns when the installation is not a clean release | — |
-| Work reaching production unreviewed | The work profile merges by pull request; the production tier's context tells agents that changes go through a PR with green CI and the deploy pipeline | prama does not control the host's deploy permissions: the organisation's branch protection and CI do |
+| Work reaching production unreviewed | The work profile merges by pull request; the production tier's context tells agents that changes go through a PR with green CI and the deploy pipeline, or through the application's own `deploy:` path followed by its `verify:` step when the map gives them | prama does not control the host's deploy permissions: the organisation's branch protection and CI do |
 
 ## Approval checklist
 
 1. The host runs prama under a user without `sudo`, `docker` or similar groups, and without production
-   credentials (`audit`: user).
+   credentials (`audit`: user). Or the host is context only (`setup --profile context`, or `PRAMA_LAUNCH=0`
+   in the host policy; `audit`: launch): prama launches no agents, and the user's groups are the same risk
+   as any Claude Code session of theirs.
 2. Claude Code is the organisation's approved plan. Managed settings, if any, are in place (`audit`:
    claude).
 3. The release was verified: the checksum and `gh attestation verify` (AGENT-INSTALL step 2), and `audit`
    shows a release tag with no local changes.
 4. A host policy file forbids yolo where required: `PRAMA_ALLOW_YOLO=0` in
    `/etc/prama-agent/config.env`, owned by root.
-5. Telegram is off, unless approved (`audit`: telegram).
+5. Telegram is off, unless approved (`audit`: telegram). No secrets are copied into worktrees (`audit`:
+   worktree files).
 6. The ecosystem map is a repository with a protected default branch, and it contains no secrets.
-7. On production hosts, `isolatePeerMachines: true` is set in Claude Code.
+7. On production hosts, `isolatePeerMachines: true` is set in Claude Code (`audit`: peer machines warns
+   when the map calls the host production and it is off).
 
 ## Removing it
 

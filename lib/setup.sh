@@ -266,27 +266,15 @@ _setup_lang() {
   ok "$(_t 'Interface language: %s' "$(lang_name "$PRAMA_UI_LANG")")"
 }
 
-# The work profile: what a shared or company machine needs, as one block of the user's config.env
-# (replaced as a whole when it is applied again). One provider (Claude), no yolo, Remote Control only with --remote,
-# merges as pull requests, no zone discovery (named zones are added), no secrets copied, no Telegram. See docs/HARDENING.md.
-_setup_work_profile() {
-  local f="$PRAMA_CONFIG_HOME/config.env" tmp z name path remote=0
-  [ "${1:-}" = --remote ] && { remote=1; shift; }
-  local -a zones=("$@")
-  command -v claude >/dev/null 2>&1 || warn "$(_t 'Claude Code is not installed: the work profile uses only claude (see docs/AGENT-INSTALL.md).')"
-  ensure_private_dir "$PRAMA_CONFIG_HOME"
-  [ -f "$f" ] || ( umask 077; _t '# prama-agent — user configuration (bash). Reference: config/config.env.example\n' > "$f" )
-  # A block that lost its end line: replacing it would drop what follows, adding one would duplicate it.
-  if grep -q '^# >>> prama work profile' "$f" && ! grep -q '^# <<< prama work profile' "$f"; then
-    die "$(_t "%s has a work-profile block without its end line ('# <<< prama work profile'): fix it, then apply the profile again." "$f")"
-  fi
-  tmp="$f.tmp.$$"
-  {
-    # The old block goes, when it is whole.
-    if grep -q '^# <<< prama work profile' "$f"; then
-      awk '/^# >>> prama work profile/{skip=1} !skip{print} /^# <<< prama work profile/{skip=0}' "$f"
-    else cat "$f"; fi
-    cat <<'EOF'
+# The profiles: what a shared or company machine needs, as one block of the user's config.env (replaced as
+# a whole when a profile is applied again; the two profiles replace each other). See docs/HARDENING.md.
+#   work     one provider (Claude), no yolo, Remote Control only with --remote, merges as pull requests,
+#            no zone discovery (named zones are added), no secrets copied, no Telegram.
+#   context  prama launches no agents (PRAMA_LAUNCH=0): the plugin, the inbox and the map only, the same
+#            risk as any Claude Code session of the user. No yolo, no discovery, no watchdog, no Telegram.
+_setup_profile_block() {
+  case $1 in
+    work) cat <<'EOF'
 # >>> prama work profile (prama-agent setup --profile work; applied again, this block is replaced)
 AGENTS=(claude)
 PRAMA_PROFILES="default"
@@ -302,8 +290,45 @@ PRAMA_WORKTREE_COPY_FILES=""
 PRAMA_TELEGRAM=0
 # <<< prama work profile
 EOF
+    ;;
+    context) cat <<'EOF'
+# >>> prama context profile (prama-agent setup --profile context; applied again, this block is replaced)
+PRAMA_LAUNCH=0
+PRAMA_ALLOW_YOLO=0
+PRAMA_SKIP_PERMISSIONS=0
+PRAMA_DEFAULT_REMOTE=@REMOTE@
+PRAMA_DISCOVER_ROOTS=""
+PRAMA_WORKTREE_COPY_FILES=""
+PRAMA_WATCHDOG=0
+PRAMA_TELEGRAM=0
+# <<< prama context profile
+EOF
+    ;;
+  esac
+}
+
+_setup_work_profile() {
+  local kind=$1; shift
+  local f="$PRAMA_CONFIG_HOME/config.env" tmp z name path remote=0 k
+  [ "${1:-}" = --remote ] && { remote=1; shift; }
+  local -a zones=("$@")
+  [ "$kind" = work ] && ! command -v claude >/dev/null 2>&1 && warn "$(_t 'Claude Code is not installed: the work profile uses only claude (see docs/AGENT-INSTALL.md).')"
+  ensure_private_dir "$PRAMA_CONFIG_HOME"
+  [ -f "$f" ] || ( umask 077; _t '# prama-agent — user configuration (bash). Reference: config/config.env.example\n' > "$f" )
+  # A block that lost its end line: replacing it would drop what follows, adding one would duplicate it.
+  for k in work context; do
+    if grep -q "^# >>> prama $k profile" "$f" && ! grep -q "^# <<< prama $k profile" "$f"; then
+      die "$(_t "%s has a profile block without its end line ('%s'): fix it, then apply the profile again." "$f" "# <<< prama $k profile")"
+    fi
+  done
+  tmp="$f.tmp.$$"
+  {
+    # The old blocks go (either profile: they replace each other).
+    awk '/^# >>> prama (work|context) profile/{skip=1} !skip{print} /^# <<< prama (work|context) profile/{skip=0}' "$f"
+    _setup_profile_block "$kind"
   } | sed "s/@REMOTE@/$remote/" > "$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$f" || die "$(_t 'Could not write %s' "$f")"
-  ok "$(_t 'Work profile written to %s' "$f")"
+  if [ "$kind" = context ]; then ok "$(_t 'Context profile written to %s: prama launches no agents on this host' "$f")"
+  else ok "$(_t 'Work profile written to %s' "$f")"; fi
   for z in ${zones[@]+"${zones[@]}"}; do
     name=${z%%=*} path=${z#*=}
     [ -n "$name" ] && [ "$name" != "$z" ] || die "$(_t "Zone '%s': use --zone <name>=<path>" "$z")"
@@ -318,21 +343,22 @@ subcmd_setup() {
   while (( $# )); do
     case $1 in
       --check) check=1; shift ;;
-      --profile) [ -n "${2:-}" ] || die "$(_t 'Usage: prama-agent setup [--check] [--profile work [--remote] [--zone <name>=<path>]…]')"
+      --profile) [ -n "${2:-}" ] || die "$(_t 'Usage: prama-agent setup [--check] [--profile work|context [--remote] [--zone <name>=<path>]…]')"
                  profile=$2; shift 2 ;;
       --profile=*) profile=${1#*=}; shift ;;
-      --zone) [ -n "${2:-}" ] && [[ "$2" != -* ]] || die "$(_t 'Usage: prama-agent setup [--check] [--profile work [--remote] [--zone <name>=<path>]…]')"
+      --zone) [ -n "${2:-}" ] && [[ "$2" != -* ]] || die "$(_t 'Usage: prama-agent setup [--check] [--profile work|context [--remote] [--zone <name>=<path>]…]')"
               zones+=("$2"); shift 2 ;;
       --yes|-y) shift ;;
       --remote) remote=1; shift ;;
-      *) die "$(_t 'Usage: prama-agent setup [--check] [--profile work [--remote] [--zone <name>=<path>]…]')" ;;
+      *) die "$(_t 'Usage: prama-agent setup [--check] [--profile work|context [--remote] [--zone <name>=<path>]…]')" ;;
     esac
   done
-  { (( ${#zones[@]} )) || (( remote )); } && [ -z "$profile" ] && die "$(_t 'Usage: prama-agent setup [--check] [--profile work [--remote] [--zone <name>=<path>]…]')"
+  { (( ${#zones[@]} )) || (( remote )); } && [ -z "$profile" ] && die "$(_t 'Usage: prama-agent setup [--check] [--profile work|context [--remote] [--zone <name>=<path>]…]')"
   if [ -n "$profile" ]; then
-    [ "$profile" = work ] || die "$(_t "Unknown profile: '%s' (available: work)" "$profile")"
+    case $profile in work|context) ;; *) die "$(_t "Unknown profile: '%s' (available: work, context)" "$profile")" ;; esac
+    [ "$profile" = context ] && (( ${#zones[@]} )) && die "$(_t 'The context profile launches no agents: it takes no zones.')"
     local -a wargs=(); (( remote )) && wargs=(--remote)
-    _setup_work_profile ${wargs[@]+"${wargs[@]}"} ${zones[@]+"${zones[@]}"} || return 1
+    _setup_work_profile "$profile" ${wargs[@]+"${wargs[@]}"} ${zones[@]+"${zones[@]}"} || return 1
     # Read it back as any command would (zones too: discovery may be off now), then show the result.
     ZONES=() ZONE_DIRS=() ZONE_DESCS=()
     prama_load_config
@@ -432,6 +458,15 @@ subcmd_setup() {
   printf '   %s\n' "$(_t 'Full diagnostics: prama-agent doctor')"
 
   _setup_header "$(_t 'Done. Next steps')"
+  if ! launch_allowed; then
+    # Context only: what is left is what reads Claude Code's own sessions.
+    printf '   %s\n' "$(_t 'Context only (PRAMA_LAUNCH=0): prama launches no agents on this host.')"
+    printf '   prama-agent plugin install                      %s\n' "$(_t 'the plugin in every Claude Code session')"
+    printf '   prama-agent inbox                               %s\n' "$(_t 'every session, most urgent first')"
+    printf '   prama-agent eco init <dir>                      %s\n' "$(_t 'the ecosystem map')"
+    printf '   prama-agent audit                               %s\n\n' "$(_t 'the security posture, for whoever approves')"
+    return 0
+  fi
   local z=${ZONES[0]:-$(_t '<zone>')}
   printf '   prama-agent                                     %s\n' "$(_t 'menu (n agent · s team)')"
   printf '   prama-agent claude %-28s %s\n' "$z" "$(_t 'one agent')"

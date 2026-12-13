@@ -60,18 +60,22 @@ El aislamiento real lo da el sistema operativo: un usuario dedicado, un contened
    Vigila el disco: cada ejecutor de un equipo aislado tiene su propio worktree.
 8. **Fija una versión**: `prama-agent update v6.8.0` deja el repo en esa etiqueta; `update` sin versión
    sigue la rama en la que estás.
-9. **Revisa lo que prama dice del servidor**: `prama-agent audit` informa estos puntos (grupos del
+9. **Solo contexto, cuando no necesitas equipos**: `prama-agent setup --profile context` (o
+   `PRAMA_LAUNCH=0` en `/etc/prama-agent/config.env`) mantiene el plugin, la bandeja y el mapa, y prama no
+   lanza agentes. Deja también apagadas las copias a los worktrees: `PRAMA_WORKTREE_COPY_FILES` está vacío
+   por defecto; listar `.env` ahí copia secretos a la rama de cada agente.
+10. **Revisa lo que prama dice del servidor**: `prama-agent audit` informa estos puntos (grupos del
    usuario, sudo, política, Telegram, versión), y [SECURITY-REVIEW.es.md](SECURITY-REVIEW.es.md) explica
    cada uno para quien apruebe la instalación. Instala desde un release verificado
    ([AGENT-INSTALL.es.md](AGENT-INSTALL.es.md), paso 2).
-10. **Controla los mensajes que llegan de otras máquinas**: con el plugin prama, las sesiones de
+11. **Controla los mensajes que llegan de otras máquinas**: con el plugin prama, las sesiones de
     distintos servidores saben unas de otras, y Claude Code deja que las sesiones de una misma cuenta se
     escriban. En un servidor de producción, `"isolatePeerMachines": true` en `~/.claude/settings.json` hace
     que cada mensaje de otra máquina espere tu aprobación.
-11. **Protege la rama principal del mapa del ecosistema**: todas las sesiones lo leen al empezar, así
+12. **Protege la rama principal del mapa del ecosistema**: todas las sesiones lo leen al empezar, así
     que quien pueda hacer merge en él puede poner texto en el contexto de todas. Cámbialo por pull
     request y no guardes secretos en él.
-12. **Pide autorización primero.** Si tu organización tiene una política para herramientas de IA o para
+13. **Pide autorización primero.** Si tu organización tiene una política para herramientas de IA o para
    los proveedores con los que hablan, una herramienta que lanza muchos agentes también la necesita.
 
 ## Un `config.env` endurecido

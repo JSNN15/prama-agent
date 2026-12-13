@@ -487,6 +487,7 @@ launch_agent() {
   local agent=$1 zone=$2 role=$3 perm=$4 remote=$5 profile=$6 wt=$7 mode=$8 name=${9:-}
   local dir target_d
 
+  launch_allowed || { warn "$(_t 'This host is set up for context only (PRAMA_LAUNCH=0): prama launches no agents here. The plugin, the inbox and the map keep working.')"; return 1; }
   dir=$(zone_dir "$zone") || { warn "$(_t "Zone '%s' is not registered." "$zone")"; return 1; }
   [ -d "$dir" ] || { warn "$(_t "The directory '%s' of zone '%s' does not exist." "$dir" "$zone")"; return 1; }
   agent_installed "$agent" || { warn "$(_t "Agent '%s' is not installed (not in PATH)." "$agent")"; return 1; }

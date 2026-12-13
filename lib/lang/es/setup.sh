@@ -83,7 +83,14 @@ I18N+=(
   ['Could not write %s']='No se pudo escribir %s'
   ['Work profile written to %s']='Perfil de trabajo escrito en %s'
   ['Zone '\''%s'\'': use --zone <name>=<path>']='Zona '\''%s'\'': usa --zone <nombre>=<ruta>'
-  ['Usage: prama-agent setup [--check] [--profile work [--remote] [--zone <name>=<path>]…]']='Uso: prama-agent setup [--check] [--profile work [--remote] [--zone <nombre>=<ruta>]…]'
-  ["%s has a work-profile block without its end line ('# <<< prama work profile'): fix it, then apply the profile again."]="%s tiene un bloque del perfil de trabajo sin su línea final ('# <<< prama work profile'): corrígelo y aplica el perfil de nuevo."
-  ['Unknown profile: '\''%s'\'' (available: work)']='Perfil desconocido: '\''%s'\'' (disponible: work)'
+  ['Usage: prama-agent setup [--check] [--profile work|context [--remote] [--zone <name>=<path>]…]']='Uso: prama-agent setup [--check] [--profile work|context [--remote] [--zone <nombre>=<ruta>]…]'
+  ["%s has a profile block without its end line ('%s'): fix it, then apply the profile again."]="%s tiene un bloque de perfil sin su línea final ('%s'): corrígelo y aplica el perfil de nuevo."
+  ['Context profile written to %s: prama launches no agents on this host']='Perfil de contexto escrito en %s: prama no lanza agentes en este servidor'
+  ['The context profile launches no agents: it takes no zones.']='El perfil de contexto no lanza agentes: no recibe zonas.'
+  ['Context only (PRAMA_LAUNCH=0): prama launches no agents on this host.']='Solo contexto (PRAMA_LAUNCH=0): prama no lanza agentes en este servidor.'
+  ['the plugin in every Claude Code session']='el plugin en cada sesión de Claude Code'
+  ['every session, most urgent first']='todas las sesiones, lo más urgente primero'
+  ['the ecosystem map']='el mapa del ecosistema'
+  ['the security posture, for whoever approves']='la postura de seguridad, para quien aprueba'
+  ['Unknown profile: '\''%s'\'' (available: work, context)']='Perfil desconocido: '\''%s'\'' (disponibles: work, context)'
 )

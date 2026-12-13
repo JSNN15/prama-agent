@@ -56,18 +56,22 @@ Real isolation comes from the operating system: a dedicated user, a container or
    an eye on disk space: each executor of an isolated team has its own worktree.
 8. **Pin a version**: `prama-agent update v6.8.0` checks out that tag; `update` with no version follows
    the branch you are on.
-9. **Check what prama says about the host**: `prama-agent audit` reports these points (user groups,
+9. **Context only, when you need no teams**: `prama-agent setup --profile context` (or `PRAMA_LAUNCH=0` in
+   `/etc/prama-agent/config.env`) keeps the plugin, the inbox and the map, and prama launches no agents.
+   Keep worktree copies off as well: `PRAMA_WORKTREE_COPY_FILES` is empty by default; listing `.env` there
+   copies secrets into every agent's branch.
+10. **Check what prama says about the host**: `prama-agent audit` reports these points (user groups,
    sudo, policy, Telegram, the version) and [SECURITY-REVIEW.md](SECURITY-REVIEW.md) explains each
    one for whoever approves the installation. Install from a verified release
    ([AGENT-INSTALL.md](AGENT-INSTALL.md), step 2).
-10. **Gate messages from other machines**: with the prama plugin, sessions on different hosts learn about
+11. **Gate messages from other machines**: with the prama plugin, sessions on different hosts learn about
     each other, and Claude Code lets the sessions of one account write to each other. On a production
     host, `"isolatePeerMachines": true` in `~/.claude/settings.json` makes each message from another
     machine wait for your approval.
-11. **Protect the ecosystem map's default branch**: every session reads it at start, so whoever can
+12. **Protect the ecosystem map's default branch**: every session reads it at start, so whoever can
     merge into it can put text into every session's context. Change it by pull request, and keep secrets
     out of it.
-12. **Ask first.** If your organization has a policy for AI coding tools or for the providers they talk
+13. **Ask first.** If your organization has a policy for AI coding tools or for the providers they talk
    to, a tool that launches many agents needs that approval too.
 
 ## A hardened `config.env`

@@ -59,7 +59,9 @@ creates private dirs).
 6. **Secrets never on argv** (visible in `ps`). Pass via env inside the runner or via stdin/config files.
 7. **Permissions default to `ask`.** YOLO is opt-in (`--yolo` or `PRAMA_SKIP_PERMISSIONS=1`), and the
    host can forbid it (`PRAMA_ALLOW_YOLO=0`, checked in `launch_agent`, the direct launch, `fleet edit`
-   and again by the runner on every restart). `IS_SANDBOX=1` is exported only for yolo as root.
+   and again by the runner on every restart). `IS_SANDBOX=1` is exported only for yolo as root. A
+   context-only host (`PRAMA_LAUNCH=0`, from the user's config or the host policy, `launch_allowed`)
+   launches nothing: checked in `launch_agent`, the direct launch and `swarm`.
 8. Functions that can fail inside `$(...)` must be followed by `|| exit 1` / `|| return 1` — `die`
    only exits the subshell.
 9. **Never type into an agent that is not READY/WORKING, nor over the operator** (`bus_can_inject`:

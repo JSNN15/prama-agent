@@ -62,6 +62,14 @@ bash ~/.local/share/prama-agent/install.sh
   Telegram, at most 4 agents. `--remote` keeps Remote Control on for the sessions prama starts; add it
   when the person drives their sessions from claude.ai or the phone. Each zone is a short name for a
   project folder. Point zones at clones, never at folders a running service is served from.
+- **When the person wants only the plugin, the inbox and the map, without teams** (for example as their
+  own user, with `docker` or `sudo`):
+
+  ```bash
+  ~/.local/bin/prama-agent setup --profile context [--remote]
+  ```
+
+  prama then launches no agents on this host (`PRAMA_LAUNCH=0`), and `audit` reports it as context only.
 - **On the person's own host:** `prama-agent setup` asks instead.
 
 ### 5. Connect it to Claude Code

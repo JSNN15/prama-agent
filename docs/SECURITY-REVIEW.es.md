@@ -71,23 +71,28 @@ producción, lo dan el sistema operativo y la política de Claude Code de la org
 | Un agente eleva sus permisos o agrega herramientas | Un agente no puede lanzar otros agentes con más permisos que los suyos, ni con servidores MCP, plugins, carpetas extra, otras fuentes de configuración o `--bare` | Un agente igual puede ejecutar comandos como el usuario: usa un usuario sin `sudo` ni `docker` (`audit` lo revisa) |
 | Inyección de prompts a través del mapa | Al contexto de una sesión solo llegan campos cortos del encabezado y títulos de avisos, sin caracteres de control y presentados como datos del mapa; en producción, el mapa cambia por pull request | Quien pueda hacer merge en el mapa puede poner texto en el contexto de todas las sesiones: protege su rama principal |
 | Inyección de prompts entre servidores | prama no les da a los agentes llaves para otros servidores; cuando un agente lee la bandeja, el texto de otros servidores se elimina | Los mensajes de Claude Code entre sesiones de distintas máquinas son de Claude Code; con `isolatePeerMachines: true`, cada uno espera aprobación |
+| Secretos copiados a las ramas de los agentes | Por defecto no se copia ningún archivo a los worktrees; `audit` advierte cuando `PRAMA_WORKTREE_COPY_FILES` lista `.env`, llaves o `.mcp.json` | Un secreto que un agente escribe en su rama es del repositorio: revisa lo que hace commit |
 | Secretos que se filtran a los registros, al registro de sesiones o al relevamiento | Se redactan las formas conocidas de llaves y los valores que prama cargó; el relevamiento cuenta los `.env` sin abrirlos y quita las credenciales de las líneas de cron y de los remotes | La redacción se basa en patrones: un secreto sin una forma reconocible puede pasar |
 | El código cambia sin que la persona lo sepa | Los releases son tags con un tarball, `SHA256SUMS` y la procedencia de compilación de GitHub (`gh attestation verify`); `update` solo pasa a la versión que la persona indica; `audit` avisa si la instalación no es un release limpio | — |
-| Trabajo que llega a producción sin revisión | El perfil laboral hace los merges por pull request; el contexto del nivel production les dice a los agentes que los cambios pasan por un PR con CI en verde y por el pipeline de despliegue | prama no controla los permisos de despliegue del servidor: eso lo hacen la protección de ramas y el CI de la organización |
+| Trabajo que llega a producción sin revisión | El perfil laboral hace los merges por pull request; el contexto del nivel production les dice a los agentes que los cambios pasan por un PR con CI en verde y por el pipeline de despliegue, o por el camino `deploy:` de la propia aplicación seguido de su paso `verify:` cuando el mapa los da | prama no controla los permisos de despliegue del servidor: eso lo hacen la protección de ramas y el CI de la organización |
 
 ## Lista para aprobar
 
 1. El servidor corre prama con un usuario sin `sudo`, `docker` ni grupos similares, y sin credenciales de
-   producción (`audit`: user).
+   producción (`audit`: user). O el servidor es solo de contexto (`setup --profile context`, o
+   `PRAMA_LAUNCH=0` en la política del servidor; `audit`: launch): prama no lanza agentes, y los grupos del
+   usuario son el mismo riesgo que cualquier sesión suya de Claude Code.
 2. Claude Code es el plan aprobado por la organización y, si los hay, los managed settings están aplicados
    (`audit`: claude).
 3. Se verificó el release: el checksum y `gh attestation verify` (paso 2 de AGENT-INSTALL), y `audit`
    muestra un tag de release sin cambios locales.
 4. Donde corresponde, un archivo de política del servidor prohíbe yolo: `PRAMA_ALLOW_YOLO=0` en
    `/etc/prama-agent/config.env`, de root.
-5. Telegram está apagado, salvo que se haya aprobado (`audit`: telegram).
+5. Telegram está apagado, salvo que se haya aprobado (`audit`: telegram). No se copian secretos a los
+   worktrees (`audit`: worktree files).
 6. El mapa del ecosistema es un repositorio con la rama principal protegida, y no contiene secretos.
-7. En los servidores de producción, Claude Code tiene `isolatePeerMachines: true`.
+7. En los servidores de producción, Claude Code tiene `isolatePeerMachines: true` (`audit`: peer
+   machines advierte cuando el mapa llama de producción al servidor y está apagado).
 
 ## Cómo quitarlo
 

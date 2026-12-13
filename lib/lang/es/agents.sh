@@ -1,6 +1,7 @@
 # shellcheck shell=bash disable=SC2034
 # Spanish catalog for lib/agents.sh (msgid = English text; see lib/i18n.sh)
 I18N+=(
+  ['This host is set up for context only (PRAMA_LAUNCH=0): prama launches no agents here. The plugin, the inbox and the map keep working.']='Este servidor está configurado solo para contexto (PRAMA_LAUNCH=0): prama no lanza agentes aquí. El plugin, la bandeja y el mapa siguen funcionando.'
   ["Unknown preset: '%s'. Available: %s"]='Preset desconocido: '\''%s'\''. Disponibles: %s'
   ["Unknown preset: '%s'"]='Preset desconocido: '\''%s'\'''
   ['SKILLS_DIR does not exist: %s']='SKILLS_DIR no existe: %s'

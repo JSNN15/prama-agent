@@ -14,7 +14,8 @@ source "${BASH_SOURCE[0]%/*}/i18n.sh"
 # ── Defaults (overridable from config.env or the environment) ───────────────
 PRAMA_BRAND="${PRAMA_BRAND:-PRAMA AGENT}"
 PRAMA_SESSION_PREFIX="${PRAMA_SESSION_PREFIX:-prama}"
-PRAMA_WORKTREE_COPY_FILES="${PRAMA_WORKTREE_COPY_FILES:-.env .env.local .mcp.json}"
+PRAMA_WORKTREE_COPY_FILES="${PRAMA_WORKTREE_COPY_FILES:-}"     # files copied into each worktree (none: secrets stay in one place)
+PRAMA_LAUNCH="${PRAMA_LAUNCH:-1}"                       # 0 = context only: prama launches no agents (plugin, inbox, map)
 PRAMA_SKIP_PERMISSIONS="${PRAMA_SKIP_PERMISSIONS:-0}"   # 0 = ask (safe default), 1 = yolo
 PRAMA_DEFAULT_REMOTE="${PRAMA_DEFAULT_REMOTE:-0}"
 PRAMA_DEFAULT_ROLE="${PRAMA_DEFAULT_ROLE:-executor}"
@@ -94,7 +95,7 @@ ensure_private_dir() {
 
 # The host's config, fixed before any config file runs (a sourced file could change CONFIG_FILES).
 [ -v _PRAMA_HOST_CFG ] || declare -gr _PRAMA_HOST_CFG=${PRAMA_SYSTEM_CONFIG_DIR:+$PRAMA_SYSTEM_CONFIG_DIR/config.env}
-HOST_ALLOW_YOLO='' HOST_PROFILES=''
+HOST_ALLOW_YOLO='' HOST_PROFILES='' HOST_LAUNCH=''
 
 # _cfg_plain <file> <KEY> → the value of the last line that sets KEY, read as data (never run).
 # Returns 0 for a plain line (KEY=word, KEY="text", KEY='text', export KEY=…, a trailing comment),
@@ -115,13 +116,13 @@ _cfg_plain() {
   return $rc
 }
 
-# _host_policy <read: 1 the host file was accepted, 0 it was ignored> → HOST_ALLOW_YOLO, HOST_PROFILES.
+# _host_policy <read: 1 the host file was accepted, 0 it was ignored> → HOST_ALLOW_YOLO, HOST_PROFILES, HOST_LAUNCH.
 # Read from the file itself, after every config ran: a user's config.env setting variables cannot
 # loosen it. Ignored (others could write it, or it cannot be read), the host's policy is the strictest
 # one, not none; so is a key the host set in a way prama cannot read as data.
 _host_policy() {
   local f=$_PRAMA_HOST_CFG v rc
-  HOST_ALLOW_YOLO='' HOST_PROFILES=''
+  HOST_ALLOW_YOLO='' HOST_PROFILES='' HOST_LAUNCH=''
   [ -n "$f" ] && [ -f "$f" ] || return 0
   if (( ! $1 )); then
     HOST_ALLOW_YOLO=0 HOST_PROFILES=default
@@ -142,6 +143,15 @@ _host_policy() {
     warn "$(_t '%s sets %s in a way prama cannot read as a plain line: it applies at its strictest.' "$f" PRAMA_PROFILES)"
   elif (( rc == 0 )) && [ -n "$v" ]; then
     HOST_PROFILES=$v
+  fi
+  # PRAMA_LAUNCH=0 makes the host context only: prama launches no agents there, whatever users set.
+  # Only a host file that says so stops launches (an ignored file keeps the yolo and provider limits above).
+  v=$(_cfg_plain "$f" PRAMA_LAUNCH); rc=$?
+  if (( rc == 2 )); then
+    HOST_LAUNCH=0
+    warn "$(_t '%s sets %s in a way prama cannot read as a plain line: it applies at its strictest.' "$f" PRAMA_LAUNCH)"
+  elif (( rc == 0 )); then
+    case ${v,,} in 0|no|false|off) HOST_LAUNCH=0 ;; esac
   fi
   return 0
 }
@@ -194,6 +204,7 @@ prama_load_config() {
   _host_policy "$host_ok"
   [ -n "$HOST_ALLOW_YOLO" ] && PRAMA_ALLOW_YOLO=0
   [ -n "$HOST_PROFILES" ] && PRAMA_PROFILES=$HOST_PROFILES
+  [ -n "$HOST_LAUNCH" ] && PRAMA_LAUNCH=0
   # Re-derive paths in case config.env overrode their inputs.
   PRAMA_BUS_DIR="${PRAMA_BUS_DIR:-$PRAMA_STATE_HOME/bus}"
   PRAMA_TMUX_CONF="${PRAMA_TMUX_CONF:-$PRAMA_STATE_HOME/tmux.conf}"
@@ -509,6 +520,8 @@ prama_resolve_caller() {
 perm_rank() { case $1 in plan) echo 0 ;; ask) echo 1 ;; yolo) echo 2 ;; *) echo 1 ;; esac; }
 
 # perm_allowed <mode> → 1 if this host's policy allows it (PRAMA_ALLOW_YOLO=0 forbids yolo).
+# Context only (PRAMA_LAUNCH=0, or the host's policy): prama launches no agents; the plugin, inbox and map work.
+launch_allowed() { case ${PRAMA_LAUNCH:-1},${HOST_LAUNCH:-} in 0,*|no,*|false,*|off,*|*,0) return 1 ;; esac; return 0; }
 perm_allowed() { [ "$1" != yolo ] || { [ "${PRAMA_ALLOW_YOLO:-1}" != 0 ] && [ -z "${HOST_ALLOW_YOLO:-}" ]; }; }
 
 # profile_canonical <name> → the profile's canonical name (aliases: or, zai, router, ccr, native).
