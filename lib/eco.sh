@@ -158,9 +158,19 @@ eco_open_notices() {
   done
 }
 
+# _eco_tier_rule <tier> [has deploy: 1] [has verify: 1]. An application that says how it deploys (deploy:)
+# gets that path, not a CI it may not have; one that says how a deploy is checked (verify:) gets that step.
 _eco_tier_rule() {
   case "$1" in
-    production) printf '%s' 'changes reach production only through a pull request with green CI and the deploy pipeline; never push to the default branch or edit what is served; no contract change without a notice.' ;;
+    production)
+      if [ "${2:-}" = 1 ]; then
+        printf '%s' 'changes reach production only by the Deploy path above, never another way; never push to the default branch or edit what is served outside it; '
+        if [ "${3:-}" = 1 ]; then printf '%s' 'after deploying, run the Verify step above and report what it showed; '
+        else printf '%s' 'the map says no way to verify a deploy: ask the person how before deploying; '; fi
+        printf '%s' 'no contract change without a notice.'
+      else
+        printf '%s' 'changes reach production only through a pull request with green CI and the deploy pipeline; never push to the default branch or edit what is served; no contract change without a notice.'
+      fi ;;
     prototype)  printf '%s' 'pull requests; merging your own when CI is green is fine; contracts a production app uses still need a notice.' ;;
     poc)        printf '%s' 'free to experiment; anything a production app consumes still needs a notice.' ;;
     *)          printf '%s' 'no tier set in the map: ask the person before deploying anything.' ;;
@@ -193,7 +203,7 @@ eco_context() {
   tier=$(_eco_v "${ECO_APP[$app.tier]:-}" 20) host=$(_eco_v "${ECO_APP[$app.host]:-}" 60)
   printf 'This session works on "%s"%s: %s, tier %s, runs on %s.\n' "$app" "${name:+ ($(_eco_v "$name" 80))}" \
     "$(_eco_v "${ECO_APP[$app.kind]:-application}" 80)" "${tier:-?}" "${host:-?}"
-  for x in repo deploy logs docs crons; do
+  for x in repo deploy verify logs docs crons; do
     [ -n "${ECO_APP[$app.$x]:-}" ] && printf '%s: %s\n' "${x^}" "$(_eco_v "${ECO_APP[$app.$x]}")"
   done
   [ -n "${ECO_APP[$app.exposes]:-}" ] && printf 'Exposes (others depend on these): %s\n' "$(_eco_v "${ECO_APP[$app.exposes]}" 400)"
@@ -209,7 +219,8 @@ eco_context() {
       "$(_eco_v "${ECO_NOTE[$x.from]:-?}" 60)" "$(_eco_v "${ECO_NOTE[$x.date]:-?}" 20)" "$x"
   done < <(eco_open_notices "$app")
   (( n > 5 )) && printf -- '- … %s more: prama-agent notice list --app %s\n' $(( n - 5 )) "$app"
-  printf 'Tier rules (%s): %s\n' "${tier:-unset}" "$(_eco_tier_rule "$tier")"
+  printf 'Tier rules (%s): %s\n' "${tier:-unset}" \
+    "$(_eco_tier_rule "$tier" "$( [ -n "${ECO_APP[$app.deploy]:-}" ] && echo 1)" "$( [ -n "${ECO_APP[$app.verify]:-}" ] && echo 1)")"
   printf 'Changing a contract: before changing anything under "Exposes", run `prama-agent eco consumers %s`, make the change compatible first, and announce it with the prama-notify skill (a notice for each consumer, then a message to their live sessions).\n' "$app"
   # Live sessions on this host that work on related applications.
   if declare -F inbox_rows >/dev/null; then
@@ -258,7 +269,8 @@ repo: github.com/org/backend
 exposes: api:/v1/*, db:main.orders, queue:sync-events
 consumes: auth/api:/token, billing   # <app>/<item>, or a whole app
 crons: 0 3 * * * nightly export
-deploy: CI on merge to main
+deploy: CI on merge to main     # or the real path, e.g. git pull in /opt/backend, then docker restart backend
+verify: curl -fsS https://backend.example/health   # how a deploy is checked
 logs: journalctl -u backend
 docs: README.md, docs/
 ---
@@ -302,6 +314,10 @@ _eco_check() {
     if [ -z "$x" ]; then _eco_add warn "$id" "no host"
     elif [ -z "${hosts[$x]:-}" ]; then _eco_add warn "$id" "host '$x' has no hosts/$x.md"; fi
     [ -n "${ECO_APP[$id.path]:-}" ] || _eco_add warn "$id" "no path"
+    if [ "${ECO_APP[$id.tier]:-}" = production ]; then
+      if [ -z "${ECO_APP[$id.deploy]:-}" ]; then _eco_add info "$id" "production with no deploy: its sessions are told a pull request with green CI and the deploy pipeline"
+      elif [ -z "${ECO_APP[$id.verify]:-}" ]; then _eco_add warn "$id" "production with a deploy but no verify: say how a deploy is checked"; fi
+    fi
     while IFS= read -r c; do
       local who=${c%%/*} item=''
       [[ "$c" == */* ]] && item=${c#*/}
@@ -366,7 +382,7 @@ _eco_app_json() {
   local id=$1 k
   local -a args=(--arg id "$id")
   local filter='{id:$id'
-  for k in name kind host tier path repo exposes consumes crons deploy logs docs; do
+  for k in name kind host tier path repo exposes consumes crons deploy verify logs docs; do
     args+=(--arg "$k" "${ECO_APP[$id.$k]:-}")
     filter+=", $k:\$$k"
   done

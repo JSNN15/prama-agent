@@ -5,7 +5,7 @@
 
 set -u
 
-VERSION="7.0.0"
+VERSION="7.1.0"
 
 # Status line fast path: agy redraws it several times per second, so the last line is reused
 # for PRAMA_SL_MIN seconds with bash builtins only (no forks, before anything else runs).
@@ -1047,6 +1047,7 @@ fi
 
 # ── Direct CLI launch ───────────────────────────────────────────────────────
 if (( DRY || DIRECT )); then
+  (( DRY )) || launch_allowed || die "$(_t 'This host is set up for context only (PRAMA_LAUNCH=0): prama launches no agents here. The plugin, the inbox and the map keep working.')"
   DIR=$(zone_dir "$ZONE") || die "$(_t "Zone '%s' is not registered." "$ZONE")"
   [ -d "$DIR" ] || die "$(_t "Directory '%s' of zone '%s' does not exist." "$DIR" "$ZONE")"
   agent_installed "$AGENT" || die "$(_t "Agent '%s' is not installed." "$AGENT")"

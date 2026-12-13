@@ -6,6 +6,39 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.1.0] - 2026-12-13
+
+Feedback from adopting v7.0.0 on a production host: secrets stay out of agents' branches, a host can be
+context only, and production applications without CI get the deploy path they really have.
+
+### Added
+- **Context only (`PRAMA_LAUNCH=0`)**: the plugin, the inbox, the map and the notices, without teams.
+  prama refuses to launch an agent or a team (command line, `--direct`, menu, swarm, fleet). An
+  administrator can set it in the host policy (`/etc/prama-agent/config.env`), where it holds over users'
+  files. `setup --profile context` writes it as one block of `config.env`, with no yolo, no zone
+  discovery, no worktree copies, no watchdog and no Telegram; the work and context profiles replace each
+  other.
+- **`verify:` in `apps/<id>.md`**: how a deploy is checked. It reaches the session's context and
+  `eco show`.
+
+### Changed
+- **No files are copied into worktrees by default.** `PRAMA_WORKTREE_COPY_FILES` was
+  `.env .env.local .mcp.json`, copied into every agent's worktree and into the merge-test tree.
+  **Migration:** if your executors need them, set `PRAMA_WORKTREE_COPY_FILES=".env"` (or the list you
+  had) in `config.env`.
+- **The production tier follows the application's `deploy:`.** When an application says how it deploys,
+  its sessions are told that path and its `verify:` step, instead of a pull request with green CI they may
+  not have. With `deploy` and no `verify`, they are told to ask how a deploy is checked. `eco check` warns
+  about a production `deploy` without `verify`, and notes production applications with no `deploy`.
+- **`audit`**:
+  - a new `launch` row says whether prama launches agents here or the host is context only;
+  - on a context-only host, privileged groups and yolo are information, not warnings: the same risk as
+    any Claude Code session of that user (still reported). Running as root stays a warning;
+  - worktree files are a warning when they hold secrets (`.env*`, `.mcp.json`, keys, `*secret*`…), and ok
+    when none are copied;
+  - `isolatePeerMachines` off is a warning on a host the map calls production (its `hosts/<id>.md`, or an
+    application there with `tier: production`), in line with item 7 of SECURITY-REVIEW's checklist.
+
 ## [7.0.0] - 2026-12-13
 
 prama becomes the layer across your Claude Code sessions, projects and hosts, built on what Claude Code

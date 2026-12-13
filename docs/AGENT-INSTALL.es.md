@@ -65,6 +65,15 @@ bash ~/.local/share/prama-agent/install.sh
   si la persona maneja sus sesiones desde claude.ai o el teléfono. Cada zona es un nombre corto para la
   carpeta de un proyecto. Apunta a clones, nunca a carpetas desde las que se sirve un servicio en
   funcionamiento.
+- **Cuando la persona solo quiere el plugin, la bandeja y el mapa, sin equipos** (por ejemplo con su
+  propio usuario, con `docker` o `sudo`):
+
+  ```bash
+  ~/.local/bin/prama-agent setup --profile context [--remote]
+  ```
+
+  Desde entonces prama no lanza agentes en este servidor (`PRAMA_LAUNCH=0`), y `audit` lo informa como
+  solo de contexto.
 - **En el servidor propio de la persona:** `prama-agent setup` pregunta en vez de eso.
 
 ### 5. Conéctalo con Claude Code

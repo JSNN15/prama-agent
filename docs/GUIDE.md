@@ -128,9 +128,17 @@ Each file starts with flat `key: value` lines; the map's README has the format.
 
 | File | Holds |
 | --- | --- |
-| `apps/<id>.md` | `host`, `tier` (production, prototype or poc), `path`, `repo`, `exposes` (api:/v1/*, db:main.orders, queue:…), `consumes` (`<app>/<item>`), `crons`, `deploy`, `logs`, `docs` |
+| `apps/<id>.md` | `host`, `tier` (production, prototype or poc), `path`, `repo`, `exposes` (api:/v1/*, db:main.orders, queue:…), `consumes` (`<app>/<item>`), `crons`, `deploy`, `verify`, `logs`, `docs` |
 | `hosts/<id>.md` | `address`, `aliases`, `tier`, `role` |
 | `notices/<id>.md` | the change notices |
+
+**How production changes are made.** A session on a production application is told to change it only
+through a pull request with green CI and the deploy pipeline. Many applications have no CI: deploying is
+restarting a container with a bind mount, checked by hand. When the application says how it deploys
+(`deploy: git pull in /opt/lims, then docker restart lims`), its sessions are told that path instead, and
+`verify:` (`curl -fsS http://localhost:8080/health`) is the step they run afterwards and report. A
+production application with `deploy` but no `verify` is told to ask how a deploy is checked; `eco check`
+warns about it, and notes production applications with no `deploy`.
 
 A folder belongs to an application by its path on its host. A clone anywhere else belongs to it by its
 git remote, so work done on one server for an application deployed on another still finds its place.
@@ -184,13 +192,18 @@ approval: Claude Code does not count it as consent, and the skills say so too.
   It counts `.env` files without opening them, and redacts credentials in cron lines and remote URLs.
 - **`prama-agent audit [--json] [--strict]`** reports this installation's security posture:
   - the version and whether it is a release;
+  - whether prama launches agents here, or the host is context only (`PRAMA_LAUNCH=0`);
   - the user's privileged groups;
   - the host policy, yolo, providers, merges, Remote Control and Telegram;
-  - Claude Code's default mode and whether `isolatePeerMachines` is on;
+  - the files copied into worktrees: none by default, and a warning when they hold secrets (`.env`, keys);
+  - Claude Code's default mode and whether `isolatePeerMachines` is on (a warning on a host the map calls
+    production: a `hosts/<id>.md` or an application there with `tier: production`);
   - the plugin, the private state, and the map's repository;
   - where prama connects.
 
   [SECURITY-REVIEW.md](SECURITY-REVIEW.md) explains each check, for whoever approves the installation.
+  On a context-only host, privileged groups and yolo are reported as information, not warnings: they are
+  the same risk as any Claude Code session of that user, since prama launches no agents there.
 
 ## Teams and the cockpit
 
@@ -307,7 +320,9 @@ prama-agent worktree sync prama-backend-sec-agy-2           # bring a branch up 
 - A worker closed with `fleet kill` keeps its branch and worktree: `worktree status` still lists it
   (by branch), and `worktree merge prama/<team>/<name>` integrates it.
 - An executor the coordinator adds with `fleet spawn` also gets its own worktree.
-- Dependencies: each worktree is a fresh checkout. `.env` files are copied (`PRAMA_WORKTREE_COPY_FILES`);
+- Dependencies: each worktree is a fresh checkout. No file is copied into it by default: an executor that
+  needs a `.env` gets it from you, or you list it in `PRAMA_WORKTREE_COPY_FILES=".env"` (copied `chmod 600`
+  into each worktree and into the tree where merges are tested, so `audit` warns about it);
   `PRAMA_WORKTREE_LINK="node_modules .venv"` shares heavy directories with the main checkout instead
   of reinstalling them; otherwise executors install what they need.
 - In the menu, the new-team wizard asks *a branch per agent* or *shared folder*, and **Teams →
@@ -675,7 +690,8 @@ Design guarantees (details in [docs/ARCHITECTURE.md](ARCHITECTURE.md)):
   `PRAMA_EVENTS_MAX_KB` (20 MB) plus one older file.
 - **A merge waits for the worker's mail:** `worktree merge` refuses while the worker has messages it has
   not received yet (a correction would land after its work did); `--unread-ok` merges anyway.
-- **Host policy:** `PRAMA_ALLOW_YOLO=0` refuses yolo everywhere, `PRAMA_PROFILES` lists the provider
+- **Host policy:** `PRAMA_LAUNCH=0` makes the host context only (prama launches no agents, whatever
+  users set), `PRAMA_ALLOW_YOLO=0` refuses yolo everywhere, `PRAMA_PROFILES` lists the provider
   profiles allowed, `PRAMA_TG_SCREENS=0` keeps agent screens off Telegram, and `PRAMA_MERGE_MODE=pr`
   turns merges into pull requests. `prama-agent doctor` shows the policy in force.
 - **Roles are guard rails, not a sandbox.** Who may merge, change the plan or manage the fleet is
@@ -694,6 +710,16 @@ questions: only Claude, no yolo, no Remote Control, merges as pull requests, zon
 them, no `.env` copied into worktrees, no Telegram, at most 4 agents. It is one block in your
 `config.env`, replaced when applied again. A Claude Code session can do the whole installation for you
 by following [AGENT-INSTALL.md](AGENT-INSTALL.md); then you start `prama-agent` from your own terminal.
+
+### Context only: the plugin, the inbox and the map, no agents
+
+Many people work as their own user, with `docker` or `sudo`, and want only what reads their Claude Code
+sessions: the plugin, the inbox, the map and the notices, without teams. `prama-agent setup --profile
+context` writes that as one block of `config.env` (it replaces the work profile, and the other way round):
+`PRAMA_LAUNCH=0`, no yolo, no zone discovery, no copies into worktrees, no watchdog, no Telegram. prama then
+refuses to launch an agent or a team, from the command line, the menu or another agent, and `audit` shows
+the host as context only. An administrator can fix it for every user with `PRAMA_LAUNCH=0` in
+`/etc/prama-agent/config.env`.
 
 ## Telegram (control from your phone)
 

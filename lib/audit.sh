@@ -11,6 +11,28 @@
 
 _audit_perm() { stat -L -c '%a %U' "$1" 2>/dev/null || stat -L -f '%Lp %Su' "$1" 2>/dev/null; }
 
+# Names that usually hold secrets (.env, .env.local, .mcp.json with its server keys, key files…).
+_audit_secret_name() {
+  case ${1##*/} in
+    .env|.env.*|*.env|.mcp.json|.npmrc|.pypirc|.netrc|*.pem|*.key|*.p12|*.pfx|id_rsa*|id_ed25519*|*secret*|*credential*|*token*) return 0 ;;
+  esac
+  return 1
+}
+
+# _audit_production_host → why the map calls this host production ("" when it does not, or there is no map).
+_audit_production_host() {
+  declare -F eco_load >/dev/null && eco_load 2>/dev/null || return 0
+  local h id
+  for h in ${ECO_HOSTS[@]+"${ECO_HOSTS[@]}"}; do
+    [ "${ECO_HOST[$h.tier]:-}" = production ] && _eco_is_here "$h" && { printf 'the map calls this host production (hosts/%s.md)' "$h"; return 0; }
+  done
+  for id in ${ECO_APPS[@]+"${ECO_APPS[@]}"}; do
+    [ "${ECO_APP[$id.tier]:-}" = production ] && [ -n "${ECO_APP[$id.host]:-}" ] && _eco_is_here "${ECO_APP[$id.host]}" \
+      && { printf 'the map has production applications on this host (%s)' "$id"; return 0; }
+  done
+  return 0
+}
+
 subcmd_audit() {
   local json=0 strict=0
   while (( $# )); do
@@ -32,10 +54,19 @@ subcmd_audit() {
   p=$(_audit_perm "$REPO_ROOT/lib")
   case ${p%% *} in *[2367]?|*?[2367]) _audit_add warn install "permissions" "$REPO_ROOT/lib is writable by others ($p)" ;; *) _audit_add ok install "permissions" "$REPO_ROOT/lib $p" ;; esac
 
+  # What prama does here: launch agents (teams, fleet), or context only (the plugin, the inbox, the map).
+  # Context only, prama adds no agents of its own: the user's privileges and yolo are then the same risk
+  # as any Claude Code session of this user, and they are reported as such (not hidden).
+  local launch=1 same='the same risk as any Claude Code session of this user: prama launches no agents here'
+  if launch_allowed; then _audit_add info policy "launch" "prama can launch agents and teams (PRAMA_LAUNCH=0 makes this host context only)"
+  else launch=0; _audit_add ok policy "launch" "context only$( [ -n "${HOST_LAUNCH:-}" ] && printf ' (host policy)'): prama launches no agents; the plugin, the inbox and the map work"; fi
+
   # The user agents run as.
   local g risky=''
   for g in $(id -Gn 2>/dev/null); do case $g in sudo|wheel|admin|docker|lxd|libvirt|disk|root) risky+="${risky:+ }$g" ;; esac; done
-  if [ "$(id -u)" = 0 ]; then _audit_add warn user "root" "agents run as root: anything an agent does, it does as root"
+  if [ "$(id -u)" = 0 ] && (( ! launch )); then _audit_add warn user "root" "Claude Code sessions run as root here: anything they do, they do as root"
+  elif [ "$(id -u)" = 0 ]; then _audit_add warn user "root" "agents run as root: anything an agent does, it does as root"
+  elif [ -n "$risky" ] && (( ! launch )); then _audit_add info user "groups" "$(id -un) is in $risky: $same"
   elif [ -n "$risky" ]; then _audit_add warn user "groups" "$(id -un) is in $risky: an agent can reach root or other users' data through them"
   else _audit_add ok user "groups" "$(id -un), no privileged groups"; fi
 
@@ -43,8 +74,9 @@ subcmd_audit() {
   local hostcfg=${PRAMA_SYSTEM_CONFIG_DIR:+$PRAMA_SYSTEM_CONFIG_DIR/config.env}
   if [ -n "$hostcfg" ] && [ -f "$hostcfg" ]; then _audit_add ok policy "host file" "$hostcfg ($(_audit_perm "$hostcfg"))"
   else _audit_add info policy "host file" "no host policy file (an administrator can fix the policy in ${PRAMA_SYSTEM_CONFIG_DIR:-/etc/prama-agent}/config.env)"; fi
-  if perm_allowed yolo; then _audit_add warn policy "yolo" "agents may run without confirmations (PRAMA_ALLOW_YOLO=0 forbids it)"
-  else _audit_add ok policy "yolo" "agents always ask before acting"; fi
+  if ! perm_allowed yolo; then _audit_add ok policy "yolo" "agents always ask before acting"
+  elif (( ! launch )); then _audit_add info policy "yolo" "allowed, but $same (PRAMA_ALLOW_YOLO=0 forbids it)"
+  else _audit_add warn policy "yolo" "agents may run without confirmations (PRAMA_ALLOW_YOLO=0 forbids it)"; fi
   _audit_add info policy "providers" "${PRAMA_PROFILES:-default}"
   _audit_add info policy "agents" "${AGENTS[*]:-}"
   [ "${PRAMA_MERGE_MODE:-local}" = pr ] && _audit_add ok policy "merges" "as pull requests" || _audit_add info policy "merges" "local merges into the base branch (PRAMA_MERGE_MODE=pr makes them pull requests)"
@@ -52,7 +84,13 @@ subcmd_audit() {
     || _audit_add info policy "remote control" "off by default"
   if telegram_enabled; then _audit_add warn policy "telegram" "the Telegram bridge is on: summaries$( (( ${PRAMA_TG_SCREENS:-1} )) && printf ' and screen captures') leave this host"
   else _audit_add ok policy "telegram" "off"; fi
-  [ -n "${PRAMA_WORKTREE_COPY_FILES:-}" ] && _audit_add info policy "worktree files" "copied into worktrees: $PRAMA_WORKTREE_COPY_FILES"
+  # Files copied into every worktree, and into the tree where merges are tested: a secret there is one more
+  # copy in each agent's branch.
+  local wf secrets=''
+  for wf in ${PRAMA_WORKTREE_COPY_FILES:-}; do _audit_secret_name "$wf" && secrets+="${secrets:+ }$wf"; done
+  if [ -n "$secrets" ]; then _audit_add warn policy "worktree files" "copied into every worktree and merge test: $secrets (secrets duplicated in each agent's branch; PRAMA_WORKTREE_COPY_FILES=\"\" copies none)"
+  elif [ -n "${PRAMA_WORKTREE_COPY_FILES:-}" ]; then _audit_add info policy "worktree files" "copied into worktrees: $PRAMA_WORKTREE_COPY_FILES"
+  else _audit_add ok policy "worktree files" "none copied into worktrees"; fi
 
   # Claude Code's own settings, as far as a file says.
   local cs="$HOME/.claude/settings.json" mode=''
@@ -61,9 +99,16 @@ subcmd_audit() {
     case $mode in bypassPermissions) _audit_add warn claude "default mode" "$cs starts every session without confirmations" ;;
                   '') _audit_add ok claude "default mode" "not set in ~/.claude/settings.json" ;;
                   *) _audit_add info claude "default mode" "$mode" ;; esac
-    [ "$(jq -r '.isolatePeerMachines // false' "$cs" 2>/dev/null)" = true ] \
-      && _audit_add ok claude "peer machines" "messages to sessions on other machines need approval (isolatePeerMachines)" \
-      || _audit_add info claude "peer machines" "messages between your sessions on different machines need no approval (isolatePeerMachines: true asks first)"
+  fi
+  # Messages between sessions on different machines: a production host (by the map) should ask first.
+  local prod_why=''
+  prod_why=$(_audit_production_host)
+  if [ -r "$cs" ] && [ "$(jq -r '.isolatePeerMachines // false' "$cs" 2>/dev/null)" = true ]; then
+    _audit_add ok claude "peer machines" "messages to sessions on other machines need approval (isolatePeerMachines)"
+  elif [ -n "$prod_why" ]; then
+    _audit_add warn claude "peer machines" "$prod_why, and messages from your sessions on other machines need no approval (isolatePeerMachines: true in $cs asks first)"
+  elif [ -r "$cs" ]; then
+    _audit_add info claude "peer machines" "messages between your sessions on different machines need no approval (isolatePeerMachines: true asks first)"
   fi
   local mf
   for mf in /etc/claude-code/managed-settings.json "/Library/Application Support/ClaudeCode/managed-settings.json"; do

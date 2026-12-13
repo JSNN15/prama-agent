@@ -132,9 +132,17 @@ Cada archivo parte con líneas `clave: valor`; el formato completo está en el R
 
 | Archivo | Contiene |
 | --- | --- |
-| `apps/<id>.md` | `host`, `tier` (production, prototype o poc), `path`, `repo`, `exposes` (api:/v1/*, db:main.orders, queue:…), `consumes` (`<app>/<elemento>`), `crons`, `deploy`, `logs`, `docs` |
+| `apps/<id>.md` | `host`, `tier` (production, prototype o poc), `path`, `repo`, `exposes` (api:/v1/*, db:main.orders, queue:…), `consumes` (`<app>/<elemento>`), `crons`, `deploy`, `verify`, `logs`, `docs` |
 | `hosts/<id>.md` | `address`, `aliases`, `tier`, `role` |
 | `notices/<id>.md` | los avisos de cambio |
+
+**Cómo se hacen los cambios en producción.** A una sesión sobre una aplicación de producción se le dice
+que la cambie solo por un pull request con CI en verde y el pipeline de despliegue. Muchas aplicaciones no
+tienen CI: desplegar es reiniciar un contenedor con bind-mount y verificarlo a mano. Cuando la aplicación
+dice cómo se despliega (`deploy: git pull en /opt/lims, luego docker restart lims`), a sus sesiones se les
+indica ese camino, y `verify:` (`curl -fsS http://localhost:8080/health`) es el paso que corren después y
+cuyo resultado informan. A una aplicación de producción con `deploy` y sin `verify` se le pide preguntar
+cómo se comprueba un despliegue; `eco check` lo advierte, y anota las de producción sin `deploy`.
 
 Una carpeta pertenece a una aplicación por su ruta en su servidor. Un clon en cualquier otro lado
 pertenece a ella por su remote de git, así que el trabajo hecho en un servidor sobre una aplicación
@@ -190,14 +198,20 @@ Claude Code no lo cuenta como consentimiento, y las skills lo dicen.
   Cuenta los `.env` sin abrirlos y redacta las credenciales de las líneas de cron y de los remotes.
 - **`prama-agent audit [--json] [--strict]`** informa la postura de seguridad de la instalación:
   - la versión, y si es un release;
+  - si prama lanza agentes aquí, o si el servidor es solo de contexto (`PRAMA_LAUNCH=0`);
   - los grupos privilegiados del usuario;
   - la política del servidor, yolo, proveedores, merges, Remote Control y Telegram;
-  - el modo por defecto de Claude Code, y si `isolatePeerMachines` está activo;
+  - los archivos que se copian a los worktrees: ninguno por defecto, y una advertencia si guardan secretos
+    (`.env`, llaves);
+  - el modo por defecto de Claude Code, y si `isolatePeerMachines` está activo (una advertencia en un
+    servidor que el mapa llama de producción: un `hosts/<id>.md` o una aplicación allí con `tier: production`);
   - el plugin, el estado privado y el repositorio del mapa;
   - a dónde se conecta prama.
 
   [SECURITY-REVIEW.es.md](SECURITY-REVIEW.es.md) explica cada revisión para quien apruebe la
-  instalación.
+  instalación. En un servidor solo de contexto, los grupos privilegiados y yolo se informan como
+  información, no como advertencias: son el mismo riesgo que cualquier sesión de Claude Code de ese
+  usuario, porque prama no lanza agentes allí.
 
 ## Equipos y cockpit
 
@@ -316,7 +330,9 @@ prama-agent worktree sync prama-backend-seg-agy-2           # pone una rama al d
 - Un ejecutor cerrado con `fleet kill` conserva su rama y su worktree: `worktree status` lo sigue
   mostrando (por su rama) y `worktree merge prama/<equipo>/<nombre>` lo integra.
 - Un ejecutor que el coordinador suma con `fleet spawn` también recibe su propio worktree.
-- Dependencias: cada worktree es un checkout nuevo. Los `.env` se copian (`PRAMA_WORKTREE_COPY_FILES`);
+- Dependencias: cada worktree es un checkout nuevo. Por defecto no se copia ningún archivo: un ejecutor que
+  necesite un `.env` lo recibe de ti, o lo listas en `PRAMA_WORKTREE_COPY_FILES=".env"` (se copia con
+  `chmod 600` a cada worktree y al árbol donde se prueban los merges, por eso `audit` lo advierte);
   `PRAMA_WORKTREE_LINK="node_modules .venv"` comparte directorios pesados con el checkout principal en
   vez de reinstalarlos; si no, los ejecutores instalan lo que necesiten.
 - En el menú, el asistente de nuevo equipo pregunta *una rama por agente* o *carpeta compartida*, y
@@ -693,7 +709,8 @@ Garantías de diseño (detalle en [docs/ARCHITECTURE.md](ARCHITECTURE.md)):
   `PRAMA_EVENTS_MAX_KB` más nuevos (20 MB) más un archivo anterior.
 - **Un merge espera el correo del ejecutor:** `worktree merge` se niega mientras el ejecutor tenga mensajes
   que aún no recibe (una corrección llegaría después de su trabajo); `--unread-ok` integra igual.
-- **Política del servidor:** `PRAMA_ALLOW_YOLO=0` rechaza yolo en todas partes, `PRAMA_PROFILES` lista
+- **Política del servidor:** `PRAMA_LAUNCH=0` deja el servidor solo de contexto (prama no lanza agentes,
+  digan lo que digan los usuarios), `PRAMA_ALLOW_YOLO=0` rechaza yolo en todas partes, `PRAMA_PROFILES` lista
   los perfiles de proveedor permitidos, `PRAMA_TG_SCREENS=0` deja las pantallas de los agentes fuera de
   Telegram y `PRAMA_MERGE_MODE=pr` convierte los merges en pull requests. `prama-agent doctor` muestra
   la política vigente.
@@ -714,6 +731,16 @@ donde las nombres, sin copiar `.env` a los worktrees, sin Telegram, como mucho 4
 tu `config.env`, que se reemplaza al aplicarlo de nuevo. Una sesión de Claude Code puede hacer toda la
 instalación por ti siguiendo [AGENT-INSTALL.es.md](AGENT-INSTALL.es.md); después arrancas `prama-agent`
 desde tu propia terminal.
+
+### Solo contexto: el plugin, la bandeja y el mapa, sin agentes
+
+Muchas personas trabajan con su propio usuario, con `docker` o `sudo`, y solo quieren lo que lee sus
+sesiones de Claude Code: el plugin, la bandeja, el mapa y los avisos, sin equipos. `prama-agent setup
+--profile context` escribe eso como un bloque de `config.env` (reemplaza al perfil de trabajo, y al revés):
+`PRAMA_LAUNCH=0`, sin yolo, sin descubrir zonas, sin copias a los worktrees, sin watchdog, sin Telegram.
+Desde entonces prama se niega a lanzar un agente o un equipo, desde la línea de comandos, el menú u otro
+agente, y `audit` muestra el servidor como solo de contexto. Un administrador puede fijarlo para todos los
+usuarios con `PRAMA_LAUNCH=0` en `/etc/prama-agent/config.env`.
 
 ## Telegram (control desde el celular)
 

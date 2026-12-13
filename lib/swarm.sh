@@ -161,6 +161,7 @@ _swarm_start() {
     esac
   done
   [ -n "$zone" ] || { _swarm_usage >&2; die "$(_t 'Missing the zone.')"; }
+  launch_allowed || die "$(_t 'This host is set up for context only (PRAMA_LAUNCH=0): prama launches no agents here. The plugin, the inbox and the map keep working.')"
   is_in "$coord_a" "${AGENTS[@]}" && agent_installed "$coord_a" || die "$(_t "Coordinator not available: '%s'" "$coord_a")"
   # --workers auto|ask: no executors yet; the coordinator picks agents and models by task, cost and
   # quota (auto) or proposes them to the operator first (ask).

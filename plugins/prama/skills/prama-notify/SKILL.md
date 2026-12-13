@@ -15,7 +15,8 @@ description: Announce a change to the applications that depend on it - a compati
 
 2. **Make the change compatible first.** Add the new shape next to the old one: a new column, a new
    route, a new optional field. Remove the old shape only after every consumer has acknowledged. On a
-   production application, the change goes through a pull request with green CI like any other.
+   production application, the change goes through its tier's path like any other (its `Deploy` path, or a
+   pull request with green CI).
 
 3. **Write the notice** in the map:
 

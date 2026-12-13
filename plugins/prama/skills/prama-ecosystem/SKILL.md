@@ -29,7 +29,9 @@ Write the plan with these parts, briefly:
 
 1. **Goal**, in the person's words.
 2. **Application and tier.** The tier decides how the change reaches production:
-   - production: a pull request with green CI, then the deploy pipeline;
+   - production: the application's `Deploy` path when the map gives one (many have no CI: a restart of a
+     container is a deploy), then its `Verify` step; with no `Deploy`, a pull request with green CI, then
+     the deploy pipeline;
    - prototype: a pull request, which you may merge yourself once CI is green;
    - poc: free, except where a production application consumes it.
 3. **Contracts touched**: anything listed under `exposes` that the change alters, such as a route, a
@@ -38,8 +40,8 @@ Write the plan with these parts, briefly:
 4. **Who is affected**: `prama-agent eco consumers <app> <item>`. Each consumer needs a notice (the
    **prama-notify** skill), and the change must stay compatible until they have adapted.
 5. **Open notices for this application.** Address them, or say why not.
-6. **Verification**: the tests, the CI and the checks that prove the change works, for this application
-   and, where you can, for its consumers.
+6. **Verification**: the tests, the CI and the checks that prove the change works (the map's `Verify` step
+   first, when there is one), for this application and, where you can, for its consumers.
 7. **Coordination**: which live sessions to tell. Their titles are `<app>@<host>`; find them with
    `ListAgents`.
 
