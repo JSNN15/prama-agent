@@ -1,0 +1,10 @@
+{
+  "name": "prama",
+  "version": "7.0.0",
+  "description": "Every Claude Code session in one inbox (needs you, finished, waiting on CI), the ecosystem map in each session's context, and skills to onboard and survey hosts and announce changes to the applications that depend on them. Needs prama-agent on PATH; without it the hooks do nothing.",
+  "author": { "name": "Julian Neira Nova", "url": "https://github.com/JSNN15" },
+  "homepage": "https://github.com/JSNN15/prama-agent",
+  "repository": "https://github.com/JSNN15/prama-agent",
+  "license": "Apache-2.0",
+  "keywords": ["sessions", "inbox", "ecosystem", "multi-host", "coordination"]
+}

@@ -1,7 +1,7 @@
 # prama-agent — developer and install targets
 # Without PREFIX/CONF_DIR, install.sh picks system paths as root (/usr/local, /etc/prama-agent)
 # and user paths otherwise (~/.local, ~/.config/prama-agent).
-SHELL_FILES := bin/prama-agent bin/prama-agy bin/prama-claude lib/*.sh lib/lang/*/*.sh install.sh tests/*.sh .github/scripts/*.sh tools/*.sh
+SHELL_FILES := bin/prama-agent bin/prama-agy bin/prama-claude plugins/prama/hooks/prama-hook lib/*.sh lib/lang/*/*.sh install.sh tests/*.sh .github/scripts/*.sh tools/*.sh
 
 .PHONY: all install uninstall test test-matrix lint i18n screenshots demo
 

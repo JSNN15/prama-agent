@@ -6,6 +6,70 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.0.0] - 2026-12-13
+
+prama becomes the layer across your Claude Code sessions, projects and hosts, built on what Claude Code
+already does: plugins, hooks, Remote Control and messages between sessions
+([ADR-0007](docs/adr/0007-claude-code-is-the-platform.md)). Teams, the plan, the watchdog, the TUI and agy
+support are unchanged.
+
+### Added
+- **A Claude Code plugin (`prama`)**, shipped in the repository (`plugins/prama`, marketplace in
+  `.claude-plugin/`) and installed from your checkout with `prama-agent plugin install`, without network.
+  - **Hooks.** In every Claude Code session of your user, including those prama did not start, they
+    record the session's state and give it its place in the ecosystem map as context. They also title
+    it `<app>@<host>`, unless you named it, and your first prompt completes the title. They do nothing
+    when `prama-agent` is missing. After a tool call, the wrapper checks the session in bash alone and
+    starts prama only when the session was waiting.
+  - **Skills.** `prama-onboard` sets up a host and reports what is missing. `prama-survey` reads the
+    host and reconciles it with the map. `prama-ecosystem` plans with tier, contracts, consumers and
+    verification. `prama-notify` announces a change and handles notices addressed to you. There is also
+    a `/prama:inbox` command.
+- **`prama-agent inbox`.** Every session, most urgent first:
+  - needs you: a question, a permission or an input;
+  - blocked, with its reason;
+  - finished and unanswered;
+  - waiting on CI (`gh pr checks` / `gh run watch`, foreground or background);
+  - background work;
+  - working, idle, or gone (its process died).
+
+  Each row has its last line and its Remote Control link. `--host` / `PRAMA_HOSTS` read other hosts
+  over your own SSH (one read-only command, which a forced-command key can enforce). `--watch` and
+  `--json` are available.
+- **The ecosystem map (`prama-agent eco`)**: one git repository, which can live inside an existing
+  documentation project, with an `apps/`, `hosts/` or `notices/` Markdown file for each application,
+  host or notice.
+  - `eco show`, `eco where`, `eco consumers`, `eco context`, `eco sync`.
+  - `eco check` checks consistency, and drift against a survey.
+  - A folder maps to its application by its path on its host, and a clone elsewhere by its git remote.
+- **Change notices (`prama-agent notice new|list|show|ack|close`).** The consumers come from the map.
+  Each affected application's sessions see an open notice at start until it acknowledges it.
+- **`prama-agent survey`**, a read-only host inventory:
+  - repositories, services, timers, cron, containers, ports, web sites, tools;
+  - the user's privileges.
+
+  It never opens `.env` files, and it redacts credentials in cron lines and remote URLs.
+- **`prama-agent audit [--json] [--strict]`**, the installation's security posture.
+  [SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md) is written for whoever approves prama at work.
+- **Verifiable releases.** Each release carries a tarball, `SHA256SUMS` and GitHub build provenance.
+  [AGENT-INSTALL](docs/AGENT-INSTALL.md) has an agent verify them, install for the user only, install
+  the plugin and onboard the host.
+- **`setup --profile work --remote`** keeps Remote Control on for the sessions prama starts.
+
+### Changed
+- prama starts Claude Code's Remote Control sessions as `<session>@<host>`, so the claude.ai and phone
+  lists tell hosts apart.
+- `_config_set` accepts `PRAMA_ECOSYSTEM`, a folder, and `PRAMA_HOSTS`, SSH aliases.
+
+### Security
+- Four new invariants (ARCHITECTURE 26–29):
+  - the map reaches a session's context only as capped, control-character-free data;
+  - other hosts are read, never driven, and agents get their rows without free text;
+  - plugin hooks never disturb a session;
+  - the survey reads, counts and redacts.
+- Agent-to-agent messaging over SSH, planned for v6.19, was dropped. It would have given agents keys to
+  other hosts. Claude Code's own cross-session messaging, gated by `isolatePeerMachines`, is used instead.
+
 ## [6.18.0] - 2026-12-13
 
 ### Added

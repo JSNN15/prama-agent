@@ -1,4 +1,4 @@
-# prama-agent architecture (v6)
+# prama-agent architecture (v7)
 
 Internal design reference for contributors (English only). User documentation:
 [README.md](../README.md) · [README.es.md](../README.es.md).
@@ -25,12 +25,20 @@ Internal design reference for contributors (English only). User documentation:
 | `lib/setup.sh` | First steps: `setup` wizard, `login` (agent sign-in status), `zones add/remove/scan` (`zones.conf`) |
 | `lib/telegram.sh` + `lib/telegram_bot.py` | Telegram bridge |
 | `lib/tui.sh` | Interactive full-screen TUI |
+| `lib/sessions.sh` | Registry of every Claude Code session of the user (fed by the `prama` plugin's hooks), `inbox` (local and other hosts over the operator's SSH), `plugin install/remove/status` |
+| `lib/eco.sh` | The ecosystem map (`PRAMA_ECOSYSTEM`): front-matter parsing, application of a folder, consumers, session context, `eco …`, change notices (`notice …`) |
+| `lib/survey.sh` | `survey`: read-only host inventory (repositories, services, timers, cron, containers, ports, web sites, privileges), redacted |
+| `lib/audit.sh` | `audit`: the installation's security posture (docs/SECURITY-REVIEW.md) |
+| `plugins/prama/` | The Claude Code plugin: `hooks/hooks.json` + `hooks/prama-hook` (execs `--internal-plugin-hook`), skills, `/prama:inbox`; `.claude-plugin/marketplace.json` at the repository root |
 
 Source order: `core.sh` → `ui.sh` → `agents.sh` → `roles.sh` → `bus.sh` → `swarm.sh` → `worktrees.sh` → `plan.sh` → `health.sh`
 (`core.sh` sources `i18n.sh`). `fleet.sh`, `feedback.sh`, `memory.sh`, `setup.sh`, `prefs.sh` and `tui.sh` are read the first time
 one of their functions is called (`_prama_lazy` in the entrypoint, listing the functions other modules call): what a process has
 loaded makes each of its forks slower, and a stub's first call must not depend on globals set at source time unless they use
 `declare -g`. `telegram.sh` loads after `prama_init` only if `telegram_enabled`; otherwise `subcmd_telegram` loads it on demand.
+`sessions.sh`, `eco.sh`, `survey.sh` and `audit.sh` are lazy too. `--internal-plugin-hook` (the plugin's hooks, in every Claude Code
+session of the user) sources only `core.sh`, `health.sh`, `sessions.sh` and `eco.sh`, and prints only the JSON Claude Code reads back;
+the plugin's wrapper answers "after a tool call" itself, in bash, unless the session was waiting.
 `--internal-hook` and `--internal-statusline` are the fast paths: they source only `core.sh` + `health.sh`; outside prama panes the
 hook exits before sourcing anything (agy's hooks are global), and the status line reuses its last output for `PRAMA_SL_MIN` seconds
 using bash builtins only (agy redraws it several times per second).
@@ -130,6 +138,19 @@ creates private dirs).
     verify` runs `--check`, whole. A result (command, merge gate, someone's reading, the operator's word) is
     stored with its commit and kind; changing the task clears it, and a later commit on the owner's branch or to
     the task's files shows it as outdated. A task's owner cannot accept its own work.
+
+26. **The map is data that reaches every session's context.** `eco_context` prints only front-matter fields (capped,
+    control characters removed) and notice titles, under a line saying it is data from the map and not the person's
+    instructions; notice bodies are only shown on request (`notice show`). Map files are parsed by awk, never sourced.
+27. **Other hosts are read, never driven, and only with the operator's SSH.** `inbox --host` runs one fixed read-only
+    command (`prama-agent inbox --json --local`), which a forced-command key can enforce; prama stores no keys and gives
+    agents none. When the caller is an agent (`CLAUDECODE` or `PRAMA_SESSION`), rows from other hosts lose their
+    free text (`msg`, `prompt`, `detail`).
+28. **Plugin hooks never disturb a session.** They exit 0 whatever happens, print nothing but Claude Code's JSON, keep
+    no secrets (`_oneline` redacts), validate the session id before using it as a file name, and do nothing without
+    `prama-agent`.
+29. **The survey reads, counts and redacts.** It changes nothing, never runs sudo, never opens `.env` files (it counts
+    them), strips credentials from git remotes and cron lines, and gives each probe a time limit.
 
 **The watchdog's cost.** `watchdog_tick` makes one `list-sessions` call per pass and skips a session when `_watch_quiet` says nothing
 it can be judged by changed since the last pass (window activity, pane state, mtime of its state/health/quota files, its queue), and

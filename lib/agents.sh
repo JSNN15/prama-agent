@@ -107,7 +107,8 @@ build_agent_command() {
 
   if (( remote_flag )); then
     case "$agent" in
-      claude) [ "${PROFILE:-default}" = "default" ] && CMD+=(--remote-control "$session_name") ;;
+      # Named <session>@<host>: in the claude.ai and phone lists, sessions from several hosts stay apart.
+      claude) [ "${PROFILE:-default}" = "default" ] && CMD+=(--remote-control "$session_name@${PRAMA_HOST_ID:-$(hostname -s 2>/dev/null || uname -n)}") ;;
       agy)    CMD+=(--remote-control) ;;
     esac
   fi

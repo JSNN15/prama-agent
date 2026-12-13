@@ -5,7 +5,7 @@
 
 set -u
 
-VERSION="6.18.0"
+VERSION="7.0.0"
 
 # Status line fast path: agy redraws it several times per second, so the last line is reused
 # for PRAMA_SL_MIN seconds with bash builtins only (no forks, before anything else runs).
@@ -63,6 +63,15 @@ if [ "${1:-}" = "--internal-hook" ]; then
   exit 0
 fi
 
+# Plugin hook fast path: the `prama` Claude Code plugin calls this in every session of the user (prama's or
+# not). It records the session for the inbox and prints only the JSON Claude Code reads back.
+if [ "${1:-}" = "--internal-plugin-hook" ]; then
+  # shellcheck source=/dev/null
+  ( source "$LIB_DIR/core.sh" && source "$LIB_DIR/health.sh" && source "$LIB_DIR/sessions.sh" \
+      && source "$LIB_DIR/eco.sh" && prama_init >/dev/null && plugin_hook_ingest ) 2>>"${PRAMA_HOOK_DEBUG:-/dev/null}"
+  exit 0
+fi
+
 # Status line (cache miss): parse the payload, update the quota file, print the line.
 if [ "${1:-}" = "--internal-statusline" ]; then
   # shellcheck source=/dev/null
@@ -92,6 +101,10 @@ _prama_lazy feedback _feedback_redact feedback_open_count subcmd_feedback
 _prama_lazy memory memory_count subcmd_memory
 _prama_lazy setup _config_set subcmd_login subcmd_setup subcmd_zones
 _prama_lazy prefs _theme_desc prefs_set_lang prefs_set_theme subcmd_lang subcmd_theme
+_prama_lazy sessions host_id inbox_rows sessions_dir subcmd_inbox subcmd_plugin plugin_installed
+_prama_lazy eco eco_dir eco_load eco_app_for_dir eco_context eco_consumers subcmd_eco subcmd_notice
+_prama_lazy survey subcmd_survey
+_prama_lazy audit subcmd_audit
 _prama_lazy tui launch_fzf_cockpit tui_confirm tui_enter_screen tui_leave_screen tui_main tui_prompt tui_select_box
 
 prama_init
@@ -205,6 +218,13 @@ ${C_BOLD}LAUNCH${C_OFF}  agents: ${AGENTS[*]}  ·  zones: ${ZONES[*]}
   --loop <sec> --task "<t>"  daemon with a recurring task   --oneshot  run once
   --direct               no tmux (direct exec)      --dry-run  show the command
 
+${C_BOLD}ECOSYSTEM${C_OFF}  (Claude Code sessions across your hosts; needs the prama plugin)
+  inbox [--json] [--all] [--local|--host H] [--watch]   Every session by what it needs: you, a review, CI
+  plugin install|remove|status   The Claude Code plugin: session registry, map context, skills
+  eco init <dir>|show [app]|where|context|consumers <app>|check [--survey F]|sync   The ecosystem map
+  notice new --from <app> --title "…" [--contract C]|list|show|ack|close   Changes others must act on
+  survey [--json] [--roots "…"]   What runs on this host (read-only)     audit [--json]  Security posture
+
 ${C_BOLD}SESSIONS${C_OFF}
   status | ls            Fleet panel                   sessions --json   Listing for scripts
   attach | a [session]   Connect (Ctrl+b d or $PRAMA_MENU_KEY to leave)
@@ -267,6 +287,13 @@ ${C_BOLD}LANZAR${C_OFF}  agentes: ${AGENTS[*]}  ·  zonas: ${ZONES[*]}
   --parallel             otra instancia si ya existe
   --loop <seg> --task "<t>"  daemon con tarea recurrente   --oneshot  una sola ejecución
   --direct               sin tmux (exec directo)   --dry-run  muestra el comando
+
+${C_BOLD}ECOSISTEMA${C_OFF}  (sesiones de Claude Code en tus servidores; requiere el plugin prama)
+  inbox [--json] [--all] [--local|--host H] [--watch]   Cada sesión según lo que necesita: a ti, revisión, CI
+  plugin install|remove|status   El plugin de Claude Code: registro de sesiones, contexto del mapa, skills
+  eco init <dir>|show [app]|where|context|consumers <app>|check [--survey F]|sync   El mapa del ecosistema
+  notice new --from <app> --title "…" [--contract C]|list|show|ack|close   Cambios que otros deben atender
+  survey [--json] [--roots "…"]   Qué corre en este servidor (solo lectura)   audit [--json]  Postura de seguridad
 
 ${C_BOLD}SESIONES${C_OFF}
   status | ls            Panel de la flota             sessions --json   Listado para scripts
@@ -724,6 +751,10 @@ subcmd_doctor() {
     else box_row "$C_BORDER_HI" "${C_MUTED}$(_t '○ agy hooks: installed when agy is launched (prama-agent fleet hooks)')${C_OFF}"; fi
   fi
   command -v jq >/dev/null 2>&1 || box_row "$C_BORDER_HI" "$bad $(_t 'jq not installed: no quota telemetry or agy hooks (sudo apt install jq)')"
+  if agent_installed claude; then
+    if plugin_installed; then box_row "$C_BORDER_HI" "$good $(_t 'prama plugin installed: every Claude Code session reports to prama-agent inbox')"
+    else box_row "$C_BORDER_HI" "${C_MUTED}$(_t '○ prama plugin not installed: prama-agent plugin install (inbox of every session, ecosystem context)')${C_OFF}"; fi
+  fi
 
   box_row "$C_BORDER_HI" "$good $(_t 'Private state (0700)') ${C_MUTED}$PRAMA_STATE_HOME${C_OFF}"
   local fb; fb=$(feedback_open_count)
@@ -807,7 +838,7 @@ subcmd_completion() {
 # prama-agent bash completion — add to ~/.bashrc:  eval "$(prama-agent completion bash)"
 _prama_agent() {
   local cur=${COMP_WORDS[COMP_CWORD]} prev=${COMP_WORDS[COMP_CWORD-1]} first=${COMP_WORDS[1]:-}
-  local subs="status ls sessions attach logs capture send restart restore stop fleet swarm teams bus cockpit fzf worktree profiles mcp zones agents telegram feedback memory plan setup login lang theme doctor update completion info help"
+  local subs="inbox eco notice survey audit plugin status ls sessions attach logs capture send restart restore stop fleet swarm teams bus cockpit fzf worktree profiles mcp zones agents telegram feedback memory plan setup login lang theme doctor update completion info help"
   case "$prev" in
     --role|-O) COMPREPLY=($(compgen -W "executor coordinator reader daemon assistant" -- "$cur")); return ;;
     --profile|-P) COMPREPLY=($(compgen -W "default openrouter deepseek glm local" -- "$cur")); return ;;
@@ -879,6 +910,12 @@ if [ $# -gt 0 ]; then
     lang|language|idioma)  shift; subcmd_lang "$@"; exit $? ;;
     theme|tema|color)      shift; subcmd_theme "$@"; exit $? ;;
     agents)                shift; subcmd_agents "$@"; exit 0 ;;
+    inbox|in|bandeja)      shift; subcmd_inbox "$@"; exit $? ;;
+    eco|ecosystem|ecosistema) shift; subcmd_eco "$@"; exit $? ;;
+    notice|notices|aviso)  shift; subcmd_notice "$@"; exit $? ;;
+    survey|relevar)        shift; subcmd_survey "$@"; exit $? ;;
+    audit)                 shift; subcmd_audit "$@"; exit $? ;;
+    plugin)                shift; subcmd_plugin "$@"; exit $? ;;
     cockpit|ui|team)       shift; subcmd_cockpit "$@"; exit $? ;;
     swarm|equipo)          shift; subcmd_swarm "$@"; exit $? ;;
     teams|equipos)         shift; _swarm_list "$@"; exit $? ;;

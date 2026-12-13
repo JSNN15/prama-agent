@@ -83,7 +83,7 @@ I18N+=(
   ['Could not write %s']='No se pudo escribir %s'
   ['Work profile written to %s']='Perfil de trabajo escrito en %s'
   ['Zone '\''%s'\'': use --zone <name>=<path>']='Zona '\''%s'\'': usa --zone <nombre>=<ruta>'
-  ['Usage: prama-agent setup [--check] [--profile work [--zone <name>=<path>]…]']='Uso: prama-agent setup [--check] [--profile work [--zone <nombre>=<ruta>]…]'
+  ['Usage: prama-agent setup [--check] [--profile work [--remote] [--zone <name>=<path>]…]']='Uso: prama-agent setup [--check] [--profile work [--remote] [--zone <nombre>=<ruta>]…]'
   ["%s has a work-profile block without its end line ('# <<< prama work profile'): fix it, then apply the profile again."]="%s tiene un bloque del perfil de trabajo sin su línea final ('# <<< prama work profile'): corrígelo y aplica el perfil de nuevo."
   ['Unknown profile: '\''%s'\'' (available: work)']='Perfil desconocido: '\''%s'\'' (disponible: work)'
 )
