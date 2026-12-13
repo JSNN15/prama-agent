@@ -1385,8 +1385,10 @@ assert_true "…and no agent can answer it" "[ $rc -ne 0 ] && [[ \"\$out\" == *'
 pl_agent() { pgrep -P "$($P display-message -p -t '=tp-pl:' '#{pane_pid}')" | head -n 1; }
 old_ap=$(pl_agent)
 "$BIN" fleet restart tp-pl >/dev/null 2>&1
-wait_for 8 '_np=$(pl_agent); [ -n "$_np" ] && [ "$_np" != "$old_ap" ]'
-assert_contains "…and a restart keeps the reader without it" "--disallowedTools=ExitPlanMode" "$(ps -o args= -p "$(pl_agent)")"
+# The new agent itself (the mock is bash named claude), not a helper the runner starts and ends first;
+# its arguments are read in the same pass, while it is there.
+wait_for 8 '_np=$(pl_agent); [ -n "$_np" ] && [ "$_np" != "$old_ap" ] && [ "$(cat "/proc/$_np/comm" 2>/dev/null)" = claude ] && _pl_args=$(ps -o args= -p "$_np")'
+assert_contains "…and a restart keeps the reader without it" "--disallowedTools=ExitPlanMode" "${_pl_args:-}"
 "$BIN" stop tp-pl >/dev/null 2>&1
 sock3="prama-test-env3-$$"
 PRAMA_TMUX_SOCKET=$sock3 CLAUDECODE=1 CLAUDE_CODE_MESSAGING_TOKEN=secreto "$BIN" claude alpha --bg --name tp-envc >/dev/null 2>&1
