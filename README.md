@@ -63,8 +63,8 @@ want nothing to install. **Agent Deck** when outside events (webhooks, GitHub, S
 ## Why bash
 
 The job is gluing tmux, git and the agent CLIs together on a server, and bash plus tmux is what every
-server already has. The cost is about 13,000 lines of bash. They are split into modules with clear
-owners ([ARCHITECTURE](docs/ARCHITECTURE.md)), clean under shellcheck, and covered by about 600
+server already has. The cost is about 14,000 lines of bash. They are split into modules with clear
+owners ([ARCHITECTURE](docs/ARCHITECTURE.md)), clean under shellcheck, and covered by about 670
 end-to-end checks on an isolated tmux server, run in CI on tmux 3.2a, 3.3a and 3.4. The trade-offs, and
 when a rewrite would make sense, are in [ADR-0001](docs/adr/0001-bash-and-tmux.md).
 

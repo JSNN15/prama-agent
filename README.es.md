@@ -64,9 +64,9 @@ Los **equipos de agentes de Claude Code** si solo usas Claude y no quieres insta
 ## Por qué bash
 
 El trabajo es unir tmux, git y los CLIs de agentes en un servidor, y bash con tmux es lo que todo
-servidor ya tiene. El costo son unas 13.000 líneas de bash. Están divididas en módulos con
+servidor ya tiene. El costo son unas 14.000 líneas de bash. Están divididas en módulos con
 responsabilidades claras ([ARCHITECTURE](docs/ARCHITECTURE.md)), pasan shellcheck sin advertencias y las
-cubren unas 600 comprobaciones de punta a punta sobre un servidor tmux aislado, que corren en CI con tmux
+cubren unas 670 comprobaciones de punta a punta sobre un servidor tmux aislado, que corren en CI con tmux
 3.2a, 3.3a y 3.4. Los costos de esa decisión, y cuándo tendría sentido reescribirla, están en el
 [ADR-0001](docs/adr/0001-bash-and-tmux.md) (en inglés).
 

@@ -292,6 +292,7 @@ _fleet_edit() {
       --effort)   v=${2:?}; [[ "$v" =~ ^(|low|medium|high|xhigh|max)$ ]] || die "--effort: low|medium|high|xhigh|max"; kv+=("EFFORT=$v"); shift 2 ;;
       --preset)   v=${2:?}; [ "$v" = none ] && v=''
                   [ -z "$v" ] || preset_find "$v" >/dev/null || die "$(_t "Unknown preset: '%s'" "$v")"
+                  _preset_check_caller "$v" || exit 1
                   kv+=("PRESET=$v"); shift 2 ;;
       --profile|-P) v=${2:?}; profile_allowed "$v" || die "$(_t "The '%s' profile is not allowed on this host (PRAMA_PROFILES=%s)." "$v" "${PRAMA_PROFILES:-}")"
                   is_in "$v" "${AVAILABLE_PROFILES[@]}" || die "$(_t "Unknown profile: '%s'" "$v")"; kv+=("PROFILE=$v"); shift 2 ;;

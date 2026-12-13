@@ -519,16 +519,19 @@ Garantías de diseño (detalle en [docs/ARCHITECTURE.md](ARCHITECTURE.md)):
   cuenta como diálogo: no se escribe nada encima y ningún agente puede responderla.
 - **Un agente nunca da más de lo que tiene.** No puede lanzar ni editar a otro agente con más permisos
   que los suyos, ni pasarle al CLI que lanza un flag de permisos o algo que corre o alcanza cosas sin
-  preguntar (`--mcp-config`, `--plugin-dir`, `--add-dir`, `--agents`, `--setting-sources`), ni usar un preset que preaprueba
+  preguntar (`--mcp-config`, `--plugin-dir`, `--plugin-url`, `--add-dir`, `--agents`, `--agent`,
+  `--setting-sources`, `--bare`), ni lanzar o hacer `fleet edit` de un agente con un preset que preaprueba
   herramientas o trae esas cosas: eso lo da el operador.
 - **Los archivos de configuración se ejecutan solo si son seguros:** tuyos o de root y que otros no
   puedan escribir (su grupo, solo si es tu propio grupo; cualquier otro se ignora, con un aviso).
 - **Manda lo que dice el servidor:** lo que diga `/etc/prama-agent/config.env` sobre `PRAMA_ALLOW_YOLO=0` y
   `PRAMA_PROFILES` se lee de ese archivo como líneas `CLAVE=valor`, después de ejecutar toda la
-  configuración, así que el archivo de un usuario no lo afloja. Si el archivo del servidor se ignora
-  (otros pueden escribirlo), su política se aplica en su forma más estricta hasta que se corrija: sin yolo
-  y solo el proveedor por defecto. Como todo aquí, es una baranda: un agente que corre como tú todavía
-  puede cambiar tus archivos y la configuración de su propio CLI.
+  configuración, así que el archivo de un usuario que define variables no lo afloja. Si el archivo del
+  servidor se ignora (otros pueden escribirlo, o no se puede leer), o define una de esas claves de una
+  forma que no es una línea simple, esa política se aplica en su forma más estricta: sin yolo y solo el
+  proveedor por defecto. Como todo aquí, es una baranda y no una barrera: el `config.env` de un usuario es
+  bash y podría redefinir las funciones de prama, y un agente que corre como tú puede cambiar tus archivos
+  y la configuración de su propio CLI.
 - **El registro del bus no guarda secretos:** claves y tokens se reemplazan por `***`, y conserva los
   `PRAMA_EVENTS_MAX_KB` más nuevos (20 MB) más un archivo anterior.
 - **Un merge espera el correo del ejecutor:** `worktree merge` se niega mientras el ejecutor tenga mensajes

@@ -96,24 +96,31 @@ ensure_private_dir() {
 [ -v _PRAMA_HOST_CFG ] || declare -gr _PRAMA_HOST_CFG=${PRAMA_SYSTEM_CONFIG_DIR:+$PRAMA_SYSTEM_CONFIG_DIR/config.env}
 HOST_ALLOW_YOLO='' HOST_PROFILES=''
 
-# _cfg_plain <file> <KEY> → the value of the last plain "KEY=value" line, read as data (never run).
+# _cfg_plain <file> <KEY> → the value of the last line that sets KEY, read as data (never run).
+# Returns 0 for a plain line (KEY=word, KEY="text", KEY='text', export KEY=…, a trailing comment),
+# 1 when nothing sets KEY, 2 when the last line that does is something only bash could work out.
 _cfg_plain() {
-  local line v='' found=1
+  local line v='' rc=1
   while IFS= read -r line || [ -n "$line" ]; do
-    [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?$2=(.*)$ ]] || continue
-    v=${BASH_REMATCH[2]} found=0
-    [[ "$v" =~ ^\"([^\"]*)\"[[:space:]]*(#.*)?$ || "$v" =~ ^\'([^\']*)\'[[:space:]]*(#.*)?$ \
-       || "$v" =~ ^([^[:space:]#]*)[[:space:]]*(#.*)?$ ]] && v=${BASH_REMATCH[1]}
+    [[ "$line" =~ ^[[:space:]]*# ]] && continue
+    [[ "$line" =~ (^|[^A-Za-z0-9_])$2= ]] || continue
+    if [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?$2=([A-Za-z0-9_.,:/-]*|\"[^\"\$\`\\]*\"|\'[^\']*\')[[:space:]]*(#.*)?$ ]]; then
+      v=${BASH_REMATCH[2]} rc=0
+      v=${v#[\"\']} v=${v%[\"\']}
+    else
+      v='' rc=2
+    fi
   done < "$1"
   printf '%s' "$v"
-  return $found
+  return $rc
 }
 
 # _host_policy <read: 1 the host file was accepted, 0 it was ignored> → HOST_ALLOW_YOLO, HOST_PROFILES.
-# Read from the file itself, after every config ran: what a user's config.env does to variables cannot
-# loosen it. Ignored (others could write it), the host's policy is the strictest one, not none.
+# Read from the file itself, after every config ran: a user's config.env setting variables cannot
+# loosen it. Ignored (others could write it, or it cannot be read), the host's policy is the strictest
+# one, not none; so is a key the host set in a way prama cannot read as data.
 _host_policy() {
-  local f=$_PRAMA_HOST_CFG v
+  local f=$_PRAMA_HOST_CFG v rc
   HOST_ALLOW_YOLO='' HOST_PROFILES=''
   [ -n "$f" ] && [ -f "$f" ] || return 0
   if (( ! $1 )); then
@@ -121,12 +128,20 @@ _host_policy() {
     warn "$(_t 'Until %s is fixed, its policy applies at its strictest: no yolo, only the default provider.' "$f")"
     return 0
   fi
-  # 0 (or no/false/off) forbids yolo, and so does a value only bash could work out (an expression).
-  if v=$(_cfg_plain "$f" PRAMA_ALLOW_YOLO); then
-    case ${v,,} in 0|no|false|off|*'$'*|*'`'*|*'('*) HOST_ALLOW_YOLO=0 ;; esac
+  v=$(_cfg_plain "$f" PRAMA_ALLOW_YOLO); rc=$?
+  # 0 (or no/false/off) forbids yolo; so does a line prama cannot read.
+  if (( rc == 2 )); then
+    HOST_ALLOW_YOLO=0
+    warn "$(_t '%s sets %s in a way prama cannot read as a plain line: it applies at its strictest.' "$f" PRAMA_ALLOW_YOLO)"
+  elif (( rc == 0 )); then
+    case ${v,,} in 0|no|false|off) HOST_ALLOW_YOLO=0 ;; esac
   fi
-  if v=$(_cfg_plain "$f" PRAMA_PROFILES) && [ -n "$v" ]; then
-    [[ "$v" =~ ^[A-Za-z0-9_\ -]+$ ]] && HOST_PROFILES=$v || HOST_PROFILES=default
+  v=$(_cfg_plain "$f" PRAMA_PROFILES); rc=$?
+  if (( rc == 2 )) || { (( rc == 0 )) && [ -n "$v" ] && ! [[ "$v" =~ ^[A-Za-z0-9_\ -]+$ ]]; }; then
+    HOST_PROFILES=default
+    warn "$(_t '%s sets %s in a way prama cannot read as a plain line: it applies at its strictest.' "$f" PRAMA_PROFILES)"
+  elif (( rc == 0 )) && [ -n "$v" ]; then
+    HOST_PROFILES=$v
   fi
   return 0
 }
@@ -142,18 +157,31 @@ prama_load_config() {
   if (( ${#have[@]} )); then
     local -a st=(stat -L -c '%u %g %a %n')
     stat -c %u / >/dev/null 2>&1 || st=(stat -L -f '%u %g %Lp %N')   # BSD/macOS
+    local sys=${PRAMA_SYSTEM_CONFIG_DIR:+$PRAMA_SYSTEM_CONFIG_DIR/}
     while read -r owner grp mode cfg; do
       [ -n "$cfg" ] || continue
-      if ! [[ "$owner" =~ ^[0-9]+$ && "$mode" =~ ^[0-7]+$ ]] \
-         || [[ "$owner" != 0 && "$owner" != "$EUID" ]] || (( 8#$mode & 8#002 )) \
-         || { (( 8#$mode & 8#020 )) && [ "$grp" != "${GROUPS[0]:-x}" ]; }; then
-        continue
+      ! [[ "$owner" =~ ^[0-9]+$ && "$mode" =~ ^[0-7]+$ ]] && continue
+      if [ -n "$sys" ] && [[ "$cfg" == "$sys"* ]]; then
+        # The host's files speak for the host: root's (or yours when you are root), and only root's
+        # group may write them. Your own group writing one would make the host's word yours.
+        [[ "$owner" == 0 || "$owner" == "$EUID" ]] || continue
+        (( 8#$mode & 8#002 )) && continue
+        (( 8#$mode & 8#020 )) && [ "$grp" != 0 ] && continue
+      else
+        [[ "$owner" == 0 || "$owner" == "$EUID" ]] || continue
+        (( 8#$mode & 8#002 )) && continue
+        (( 8#$mode & 8#020 )) && [ "$grp" != "${GROUPS[0]:-x}" ] && continue
       fi
       ok[$cfg]=1
     done < <("${st[@]}" "${have[@]}" 2>/dev/null)
     # Whatever stat did not vouch for is not run (unsafe, or an answer prama could not read).
     for cfg in "${have[@]}"; do
-      [ -n "${ok[$cfg]:-}" ] || warn "$(_t 'Ignored %s: it must belong to you or root and be writable only by its owner (chmod go-w).' "$cfg")"
+      if [ -z "${ok[$cfg]:-}" ]; then
+        warn "$(_t 'Ignored %s: it must belong to you or root and be writable only by its owner (chmod go-w).' "$cfg")"
+      elif ! [ -r "$cfg" ]; then
+        unset 'ok[$cfg]'
+        warn "$(_t 'Ignored %s: it cannot be read (chmod a+r, or ask whoever runs this host).' "$cfg")"
+      fi
     done
   fi
   [ -n "$_PRAMA_HOST_CFG" ] && [ -n "${ok[$_PRAMA_HOST_CFG]:-}" ] && host_ok=1
@@ -442,7 +470,9 @@ prama_resolve_caller() {
     [[ "$pid" =~ ^[0-9]+$ ]] && [[ "$cmd" == *--internal-runner* ]] && ! is_internal_session "$s" && owner[$pid]=$s by_pane[$pane]=$s
   done <<< "$panes"
   pid=$$
+  local chain=' '
   for (( i = 0; i < 64 && pid > 1; i++ )); do
+    chain+="$pid "
     if [ -n "${owner[$pid]:-}" ]; then
       s=${owner[$pid]}
       if [ "${PRAMA_SESSION:-}" != "$s" ]; then
@@ -460,8 +490,12 @@ prama_resolve_caller() {
   # Detached from its pane (setsid, a double fork: the parents end at PID 1), a process still carries the
   # pane tmux started it in. Unsetting that too is possible: these are guard rails (SECURITY.md).
   # Pane ids are per server: the pane counts only if $TMUX names prama's server, not the user's own tmux.
+  # A child of the server itself (run-shell: key bindings, menus) is not detached from anything: what
+  # TMUX_PANE it has came from the server's environment, not from a pane.
+  local srv=''
   if [ -n "${TMUX_PANE:-}" ] && [ -n "${by_pane[$TMUX_PANE]:-}" ] && [ -n "${TMUX:-}" ] \
-     && [ "${TMUX%%,*}" = "$(tmx display-message -p '#{socket_path}' 2>/dev/null)" ]; then
+     && srv=$(tmx display-message -p '#{pid} #{socket_path}' 2>/dev/null) \
+     && [ "${TMUX%%,*}" = "${srv#* }" ] && [[ "$chain" != *" ${srv%% *} "* ]]; then
     s=${by_pane[$TMUX_PANE]}
     if [ "${PRAMA_SESSION:-}" != "$s" ]; then
       PRAMA_CALLER_MISMATCH=${PRAMA_SESSION:-<unset>}
@@ -736,6 +770,7 @@ set-environment -gu PRAMA_TEAM_ISOLATE
 set-environment -gu PRAMA_TEAM_BASE
 set-environment -gu PRAMA_PARENT
 set-environment -gu PRAMA_SESSION
+set-environment -gu TMUX_PANE
 set-environment -gu PRAMA_ROLE
 set-environment -gu PRAMA_WT_BRANCH
 set-environment -gu PRAMA_WT_DIR
@@ -1101,10 +1136,13 @@ events_rotate() {
   [ -f "$f" ] || return 0
   kb=$(du -k "$f" 2>/dev/null | cut -f1)
   [[ "$kb" =~ ^[0-9]+$ ]] && (( kb > max )) || return 0
+  # The new file goes in with one rename, so the name is never missing: a writer either holds the old
+  # file's lock (and moves to the new one once it is free) or opens the new one.
   {
     command -v flock >/dev/null 2>&1 && flock 9
-    mv -f "$f" "$f.1" && : > "$f" && chmod 600 "$f" 2>/dev/null
+    ( umask 077; : > "$f.new" ) && ln -f "$f" "$f.1" && mv -f "$f.new" "$f"
   } 9>>"$f"
+  rm -f "$f.new"
   return 0
 }
 
@@ -1116,13 +1154,15 @@ bus_event() {
     "$(date -Iseconds)" "$(json_escape "$ev")" "$(json_escape "$from")" "$(json_escape "$to")" \
     "$(json_escape "$text")" "${rc:+,\"rc\":$rc}")
   # flock keeps concurrent writers from interleaving long lines
-  local f="$PRAMA_BUS_DIR/events.jsonl"
-  {
-    command -v flock >/dev/null 2>&1 && flock 9
-    # Rotated while this writer waited for the lock: the line belongs in the new file.
-    if [ -e "$f" ] && ! [ /dev/fd/9 -ef "$f" ]; then printf '%s\n' "$line" >> "$f"
-    else printf '%s\n' "$line" >&9; fi
-  } 9>>"$f"
+  local f="$PRAMA_BUS_DIR/events.jsonl" try wrote=0
+  for try in 1 2 3; do
+    {
+      command -v flock >/dev/null 2>&1 && flock 9
+      # Rotated while this writer waited for the lock: the line belongs in the new file, under its lock.
+      if (( try == 3 )) || [ /dev/fd/9 -ef "$f" ]; then printf '%s\n' "$line" >&9; wrote=1; fi
+    } 9>>"$f"
+    (( wrote )) && break
+  done
 }
 
 # ── Process telemetry (one ps snapshot shared by every helper) ──────────────

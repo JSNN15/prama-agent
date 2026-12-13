@@ -743,7 +743,7 @@ subcmd_doctor() {
   if perm_allowed yolo; then _tv pol_yolo 'allowed'; else _tv pol_yolo 'off'; fi
   pol_prof=${PRAMA_PROFILES:-$(_t 'all')}
   pol_merge=${PRAMA_MERGE_MODE:-local}
-  if [ "${PRAMA_TG_SCREENS:-1}" = 0 ]; then _tv pol_tg 'off'; else _tv pol_tg 'sent'; fi
+  if ! telegram_enabled || [ "${PRAMA_TG_SCREENS:-1}" = 0 ]; then _tv pol_tg 'off'; else _tv pol_tg 'sent'; fi
   box_row "$C_BORDER_HI" "$good $(_t 'Policy: yolo %s · profiles %s · merges %s · Telegram screens %s' "$pol_yolo" "$pol_prof" "$pol_merge" "$pol_tg")"
   local grp
   for grp in docker sudo lxd; do

@@ -265,7 +265,7 @@ _setup_lang() {
 
 # The work profile: what a shared or company machine needs, as one block of the user's config.env
 # (replaced as a whole when it is applied again). One provider (Claude), no yolo, no Remote Control,
-# merges as pull requests, zones only where named, no secrets copied, no Telegram. See docs/HARDENING.md.
+# merges as pull requests, no zone discovery (named zones are added), no secrets copied, no Telegram. See docs/HARDENING.md.
 _setup_work_profile() {
   local f="$PRAMA_CONFIG_HOME/config.env" tmp z name path
   local -a zones=("$@")
@@ -327,8 +327,11 @@ subcmd_setup() {
   if [ -n "$profile" ]; then
     [ "$profile" = work ] || die "$(_t "Unknown profile: '%s' (available: work)" "$profile")"
     _setup_work_profile ${zones[@]+"${zones[@]}"} || return 1
-    # Read it back as any command would, then show the result without asking anything.
+    # Read it back as any command would (zones too: discovery may be off now), then show the result.
+    ZONES=() ZONE_DIRS=() ZONE_DESCS=()
     prama_load_config
+    load_zones_file
+    discover_zones
     check=1
   fi
   [ -t 0 ] || check=1

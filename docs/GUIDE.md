@@ -507,15 +507,18 @@ Design guarantees (details in [docs/ARCHITECTURE.md](ARCHITECTURE.md)):
   counts as a dialog: nothing is typed over it, and no agent can answer it.
 - **An agent never grants more than it has.** It cannot launch or edit another agent with more
   permissions than its own, nor pass the CLI it launches a permission flag or anything that runs or
-  reaches things without a prompt (`--mcp-config`, `--plugin-dir`, `--add-dir`, `--agents`, `--setting-sources`), nor use a
-  preset that pre-approves tools or brings those in: that is the operator's to give.
+  reaches things without a prompt (`--mcp-config`, `--plugin-dir`, `--plugin-url`, `--add-dir`,
+  `--agents`, `--agent`, `--setting-sources`, `--bare`), nor launch or `fleet edit` an agent with a preset
+  that pre-approves tools or brings those in: that is the operator's to give.
 - **Configuration files run only when they are safe:** owned by you or root and not writable by others
   (by their group only when it is your own group; anything else is ignored, with a warning).
 - **The host's word holds:** what `/etc/prama-agent/config.env` says about `PRAMA_ALLOW_YOLO=0` and
   `PRAMA_PROFILES` is read from that file as plain `KEY=value` lines, after every config ran, so a user's
-  file cannot loosen it. If the host file is ignored (others can write it), its policy applies at its
-  strictest until it is fixed: no yolo, only the default provider. Like every rule here this is a guard
-  rail: an agent running as you can still change your files and its own CLI's settings.
+  file that sets variables cannot loosen it. If the host file is ignored (others can write it, or it
+  cannot be read), or sets one of those keys in a way that is not a plain line, that policy applies at
+  its strictest: no yolo, only the default provider. Like every rule here this is a guard rail, not a
+  boundary: a user's `config.env` is bash and could redefine prama's own functions, and an agent running
+  as you can change your files and its own CLI's settings.
 - **The bus log holds no secrets:** keys and tokens are replaced by `***`, and it keeps the newest
   `PRAMA_EVENTS_MAX_KB` (20 MB) plus one older file.
 - **A merge waits for the worker's mail:** `worktree merge` refuses while the worker has messages it has

@@ -406,6 +406,11 @@ assert_contains "…naming it" "dangerously" "$out"
 out=$(PRAMA_SESSION=tp-gc "$BIN" fleet edit tp-gx --perm yolo 2>&1); rc=$?
 assert_true "…nor raise another agent to yolo" "[ $rc -ne 0 ]"
 assert_eq "…which keeps its mode" "ask" "$(st tp-gx .perm)"
+mkdir -p "$XDG_CONFIG_HOME/prama-agent/presets"; printf 'AGENT=claude\nMCP_CONFIG=mcp.json\n' > "$XDG_CONFIG_HOME/prama-agent/presets/edmcp.env"
+out=$(PRAMA_SESSION=tp-gc "$BIN" fleet edit tp-gx --preset edmcp 2>&1); rc=$?
+assert_true "…nor give another agent a preset that brings in MCP servers (fleet edit)" \
+  "[ $rc -ne 0 ] && [[ \"\$out\" == *MCP_CONFIG* ]] && ! grep -q '^PRESET=edmcp' '$STATE/bus/state/tp-gx.env'"
+rm -f "$XDG_CONFIG_HOME/prama-agent/presets/edmcp.env"
 mock_ctl tp-gd interactive
 PRAMA_SKIP_PERMISSIONS=1 PRAMA_SESSION=tp-gc "$BIN" fleet spawn claude alpha --name tp-gd >/dev/null 2>&1
 assert_eq "A yolo default is lowered to the caller's own mode" "ask" "$(st tp-gd .perm)"
@@ -1081,9 +1086,9 @@ out=$(PRAMA_SESSION=tp-tex "$BIN" claude beta --bg --name tp-rogue 2>&1); rc=$?
 assert_true "…nor launch outside its zone" "[ $rc -ne 0 ] && ! $P has-session -t =tp-rogue 2>/dev/null"
 out=$(PRAMA_SESSION=tp-tex "$BIN" fleet spawn agy alpha -- --mode auto 2>&1); rc=$?
 assert_true "An ask agent cannot pass agy's --mode auto" "[ $rc -ne 0 ] && [[ \"\$out\" == *--mode* ]]"
-for f in --mcp-config=x.json --plugin-dir --add-dir=/ --agents --setting-sources=user; do
+for f in --mcp-config=x.json --plugin-dir --plugin-url=https://x --add-dir=/ --agents --agent=x --agent --setting-sources=user --bare; do
   out=$(PRAMA_SESSION=tp-tex "$BIN" fleet spawn claude alpha -- "$f" 2>&1); rc=$?
-  assert_true "…nor $f (MCP servers, plugin hooks, directories, subagents, setting sources)" "[ $rc -ne 0 ] && [[ \"\$out\" == *'${f%%=*}'* ]]"
+  assert_true "…nor $f (MCP servers, plugins, directories, subagents, setting sources, no hooks)" "[ $rc -ne 0 ] && [[ \"\$out\" == *'${f%%=*}'* ]]"
 done
 printf 'AGENT=claude\nMCP_CONFIG=mcp.json\n' > "$XDG_CONFIG_HOME/prama-agent/presets/withmcp.env"
 out=$(PRAMA_SESSION=tp-tex "$BIN" fleet spawn claude alpha --preset withmcp 2>&1); rc=$?
@@ -1928,22 +1933,25 @@ rm -f "$cfg"; mv "$cfg.real" "$cfg"
 mkdir -p "$TMP_ROOT/sysconf"; printf 'PRAMA_ALLOW_YOLO=0\n' > "$TMP_ROOT/sysconf/config.env"; chmod 644 "$TMP_ROOT/sysconf/config.env"
 printf 'PRAMA_ALLOW_YOLO=1\n' >> "$cfg"
 out=$(PRAMA_SYSTEM_CONFIG_DIR="$TMP_ROOT/sysconf" "$BIN" claude alpha --bg --yolo --name tp-wy 2>&1); rc=$?
-assert_true "The host's PRAMA_ALLOW_YOLO=0 holds over the user's config" "[ $rc -ne 0 ] && ! $P has-session -t =tp-wy 2>/dev/null"
+assert_true "The host's PRAMA_ALLOW_YOLO=0 holds over the user's config" "[ $rc -ne 0 ] && [[ \"\$out\" == *'no permite yolo'* ]] && ! $P has-session -t =tp-wy 2>/dev/null"
 sed -i '/^PRAMA_ALLOW_YOLO=1$/d' "$cfg"
 printf 'PRAMA_ALLOW_YOLO=1\nsys_yolo=\nHOST_ALLOW_YOLO=\n_PRAMA_HOST_CFG=/nonexistent\n' >> "$cfg"
 out=$(PRAMA_SYSTEM_CONFIG_DIR="$TMP_ROOT/sysconf" "$BIN" claude alpha --bg --yolo --name tp-wy2 2>&1); rc=$?
-assert_true "…even when the user's config rewrites prama's own variables" "[ $rc -ne 0 ] && ! $P has-session -t =tp-wy2 2>/dev/null"
+assert_true "…even when the user's config rewrites prama's own variables" "[ $rc -ne 0 ] && [[ \"\$out\" == *'no permite yolo'* ]] && ! $P has-session -t =tp-wy2 2>/dev/null"
 sed -i '/^PRAMA_ALLOW_YOLO=1$/d; /^sys_yolo=$/d; /^HOST_ALLOW_YOLO=$/d; /^_PRAMA_HOST_CFG=/d' "$cfg"
 printf 'PRAMA_ALLOW_YOLO=1\n' > "$TMP_ROOT/sysconf/config.env"; chmod 666 "$TMP_ROOT/sysconf/config.env"
 out=$(PRAMA_SYSTEM_CONFIG_DIR="$TMP_ROOT/sysconf" "$BIN" claude alpha --bg --yolo --name tp-wy3 2>&1); rc=$?
 assert_true "A host config others can write is not run, and its policy turns strictest (no yolo)" \
-  "[ $rc -ne 0 ] && [[ \"\$out\" == *'chmod go-w'* ]] && ! $P has-session -t =tp-wy3 2>/dev/null"
+  "[ $rc -ne 0 ] && [[ \"\$out\" == *'chmod go-w'* && \"\$out\" == *'no permite yolo'* ]] && ! $P has-session -t =tp-wy3 2>/dev/null"
 out=$(PRAMA_SYSTEM_CONFIG_DIR="$TMP_ROOT/sysconf" bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; prama_load_config 2>/dev/null; profile_allowed openrouter && echo allowed || echo denied')
 assert_eq "…and only the default provider" "denied" "$out"
 printf 'export PRAMA_PROFILES="default glm" # host\nPRAMA_ALLOW_YOLO=yes\n' > "$TMP_ROOT/sysconf/config.env"; chmod 644 "$TMP_ROOT/sysconf/config.env"
 out=$(PRAMA_SYSTEM_CONFIG_DIR="$TMP_ROOT/sysconf" bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; prama_load_config 2>/dev/null; PRAMA_PROFILES=""
   for p in glm openrouter; do profile_allowed $p && echo "$p:y" || echo "$p:n"; done; perm_allowed yolo && echo yolo:y || echo yolo:n' | tr '\n' ' ')
 assert_eq "The host's lines are read as data (quotes, export, comments)" "glm:y openrouter:n yolo:y " "$out"
+printf 'PRAMA_ALLOW_YOLO=0;\n' > "$TMP_ROOT/sysconf/config.env"
+out=$(PRAMA_SYSTEM_CONFIG_DIR="$TMP_ROOT/sysconf" bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; prama_load_config; perm_allowed yolo && echo yolo:y || echo yolo:n' 2>&1)
+assert_true "A policy line prama cannot read as data applies at its strictest, and says so" "[[ \"\$out\" == *yolo:n* && \"\$out\" == *PRAMA_ALLOW_YOLO* ]]"
 rm -rf "$TMP_ROOT/sysconf"
 mkdir -p "$TMP_ROOT/badstat"; printf '#!/bin/sh\necho "  File: x"\necho "Device: 0"\nexit 1\n' > "$TMP_ROOT/badstat/stat"; chmod +x "$TMP_ROOT/badstat/stat"
 out=$(PATH="$TMP_ROOT/badstat:$PATH" "$BIN" zones 2>&1)
@@ -1961,6 +1969,11 @@ out=$(env -u PRAMA_SESSION TMUX="$($P display-message -p '#{socket_path}'),1,0" 
 assert_eq "A process detached from an agent's pane is still that agent" "tp-pane" "$out"
 out=$(env -u PRAMA_SESSION TMUX="/tmp/not-prama-socket,1,0" TMUX_PANE="$pane" bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; prama_init >/dev/null 2>&1; prama_resolve_caller; echo "${PRAMA_SESSION:-operator}"')
 assert_eq "…but the same pane id on the user's own tmux is the operator" "operator" "$out"
+$P set-environment -g TMUX_PANE "$pane"
+$P run-shell "env -u PRAMA_SESSION bash -c 'source \"$REPO_DIR/lib/core.sh\"; prama_init >/dev/null 2>&1; prama_resolve_caller; echo \"\${PRAMA_SESSION:-operator}\"' > '$TMP_ROOT/rs-caller' 2>&1"
+$P set-environment -gu TMUX_PANE
+assert_eq "…and so is a key binding or menu with a TMUX_PANE the server inherited" "operator" "$(cat "$TMP_ROOT/rs-caller" 2>/dev/null)"
+assert_contains "The server does not keep a TMUX_PANE it inherited" "set-environment -gu TMUX_PANE" "$(cat "$STATE/tmux.conf")"
 "$BIN" stop tp-pane >/dev/null 2>&1
 WH="$TMP_ROOT/workhome"; mkdir -p "$WH/proj"; git -C "$WH/proj" init -q
 wenv=(env HOME="$WH" XDG_CONFIG_HOME="$WH/.config" XDG_STATE_HOME="$WH/.state" PRAMA_STATE_HOME="$WH/.state/prama-agent" PRAMA_SYSTEM_CONFIG_DIR=)
@@ -1969,7 +1982,9 @@ out=$("${wenv[@]}" "$BIN" setup --profile work --zone app="$WH/proj" 2>&1); rc=$
 wc=$(cat "$WH/.config/prama-agent/config.env")
 assert_true "setup --profile work: one block (applied twice), Claude only, no yolo, merges as PRs" \
   "[ $rc -eq 0 ] && [ \"\$(grep -c '^# >>> prama work profile' <<< \"\$wc\")\" = 1 ] && [[ \"\$wc\" == *'AGENTS=(claude)'* && \"\$wc\" == *'PRAMA_ALLOW_YOLO=0'* && \"\$wc\" == *'PRAMA_MERGE_MODE=\"pr\"'* ]]"
-assert_contains "…with the zones it was given" "app" "$("${wenv[@]}" "$BIN" zones 2>&1)"
+zj=$("${wenv[@]}" "$BIN" zones --json 2>/dev/null)
+assert_true "…with the zones it was given" "jq -e --arg d '$WH/proj' 'any(.[]; .name == \"app\" and .dir == \$d)' <<< '$zj' >/dev/null"
+assert_true "…and its next steps name them, not a discovered folder" "[[ \"\$out\" == *'prama-agent claude app'* && \"\$out\" != *'prama-agent claude proj'* ]]"
 out=$("${wenv[@]}" "$BIN" theme light 2>&1; stat -c %a "$WH/.config/prama-agent/config.env")
 assert_true "Later settings keep the config private (the profile is not dropped by umask 002)" "[[ \"\$out\" == *600 ]]"
 out=$("${wenv[@]}" "$BIN" setup --profile 2>&1); rc=$?
