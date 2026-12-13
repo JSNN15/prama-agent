@@ -21,6 +21,32 @@ diriges la flota desde la terminal, la CLI o Telegram.
   <img src="docs/img/demo-es.gif" alt="Demo de 30 segundos: se crea un equipo, se llena su plan, una tarea marcada lista falla su verificación y se reabre, un agente que deja de trabajar se marca y la alerta llega a Telegram, un merge que rompe los tests se deshace" width="900">
 </p>
 
+## En todas tus sesiones y servidores (v7)
+
+Desde la v7, prama también cubre las sesiones de Claude Code que abres tú, en cada servidor, y el
+ecosistema de aplicaciones sobre el que trabajan. Un plugin de Claude Code, que se instala desde tu clon
+de prama, hace tres cosas:
+
+- **Una bandeja para todas las sesiones.** `prama-agent inbox` muestra tus sesiones según lo que necesita
+  cada una: una respuesta, un permiso, que revises lo que terminó, CI. Cada fila trae su enlace de Remote
+  Control, y los otros servidores se leen por tu propio SSH.
+- **Contexto desde el primer mensaje.** Cada sesión parte sabiendo en qué aplicación está, su nivel
+  (producción, prototipo o prueba de concepto), quién depende de ella y qué avisos de cambio están
+  abiertos. Eso sale de un solo mapa del ecosistema en git, que reemplaza las copias repartidas en la
+  documentación de cada servidor.
+- **Cambios que llegan a quien depende de ellos.** `prama-agent notice` registra un cambio de contrato.
+  Los consumidores lo ven al iniciar sesión, y sus sesiones activas reciben un mensaje con la mensajería
+  propia de Claude Code.
+
+Un agente puede instalarlo desde un release verificado y preparar el servidor
+([AGENT-INSTALL](docs/AGENT-INSTALL.es.md)). `prama-agent audit` y
+[SECURITY-REVIEW](docs/SECURITY-REVIEW.es.md) son para quien lo apruebe en el trabajo. El detalle está en
+[la guía](docs/GUIDE.es.md#el-ecosistema-todas-las-sesiones-el-mapa-y-cambios-que-llegan-a-quien-depende-de-ellos).
+
+```bash
+prama-agent plugin install && prama-agent inbox
+```
+
 ## Qué verifica
 
 | El agente dice… | prama-agent verifica |
@@ -64,9 +90,9 @@ Los **equipos de agentes de Claude Code** si solo usas Claude y no quieres insta
 ## Por qué bash
 
 El trabajo es unir tmux, git y los CLIs de agentes en un servidor, y bash con tmux es lo que todo
-servidor ya tiene. El costo son unas 14.000 líneas de bash. Están divididas en módulos con
+servidor ya tiene. El costo son unas 15.000 líneas de bash. Están divididas en módulos con
 responsabilidades claras ([ARCHITECTURE](docs/ARCHITECTURE.md)), pasan shellcheck sin advertencias y las
-cubren unas 670 comprobaciones de punta a punta sobre un servidor tmux aislado, que corren en CI con tmux
+cubren unas 750 comprobaciones de punta a punta sobre un servidor tmux aislado, que corren en CI con tmux
 3.2a, 3.3a y 3.4. Los costos de esa decisión, y cuándo tendría sentido reescribirla, están en el
 [ADR-0001](docs/adr/0001-bash-and-tmux.md) (en inglés).
 

@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# prama plugin hook: hands the payload to prama-agent, which records the session's state and, at session
+# start, answers with the session's place in the ecosystem map. Without prama-agent it does nothing.
+#
+# "post" (after every tool call) only matters when the session was waiting (a permission, CI): that is
+# checked here with bash alone, so the common case costs no process.
+if [ "${1:-}" = post ]; then
+  payload=$(cat)
+  re='"session_id"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_-]{1,80})"'
+  [[ "$payload" =~ $re ]] || exit 0
+  f="${PRAMA_STATE_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/prama-agent}/sessions/${BASH_REMATCH[1]}.env"
+  [ -f "$f" ] || exit 0
+  state=''
+  while IFS='=' read -r k v; do [ "$k" = STATE ] && state=$v; done < "$f"
+  case $state in needs|ci) ;; *) exit 0 ;; esac
+fi
+p=$(command -v prama-agent 2>/dev/null)
+[ -n "$p" ] || p="$HOME/.local/bin/prama-agent"
+[ -x "$p" ] || { [ -n "${payload+x}" ] || cat >/dev/null; exit 0; }
+# Only JSON goes back to Claude Code: an older prama-agent that does not know this hook would print its
+# help, and what a SessionStart hook prints becomes the session's context.
+if [ -n "${payload+x}" ]; then
+  out=$(printf '%s' "$payload" | "$p" --internal-plugin-hook 2>/dev/null)
+else
+  out=$("$p" --internal-plugin-hook 2>/dev/null)
+fi
+case $out in '{'*) printf '%s\n' "$out" ;; esac
+exit 0

@@ -21,6 +21,31 @@ or Telegram.
   <img src="docs/img/demo-en.gif" alt="30-second demo: a team starts, its plan fills, a task called done fails its acceptance check and is reopened, a silent agent is flagged and the alert reaches Telegram, a merge that breaks the tests is undone" width="900">
 </p>
 
+## Across your sessions and your hosts (v7)
+
+From v7, prama also covers the Claude Code sessions you start yourself, on every host, and the ecosystem
+of applications they work on. A Claude Code plugin, installed from your prama checkout, does three things:
+
+- **One inbox for every session.** `prama-agent inbox` lists your sessions by what each one needs: an
+  answer, a permission, a review of finished work, CI. Each row has its Remote Control link, and other
+  hosts are read over your own SSH.
+- **Context from the first prompt.** Each session starts knowing which application it is in, its tier
+  (production, prototype or proof of concept), who depends on it and which change notices are open.
+  This comes from one ecosystem map in git, which replaces the copies scattered across the
+  documentation of each host.
+- **Changes that reach whoever depends on them.** `prama-agent notice` records a contract change. The
+  consumers see it at session start, and their live sessions are told through Claude Code's own
+  messaging.
+
+An agent can install it from a verified release and onboard the host
+([AGENT-INSTALL](docs/AGENT-INSTALL.md)). `prama-agent audit` and
+[SECURITY-REVIEW](docs/SECURITY-REVIEW.md) are for whoever approves it at work. Details are in
+[the guide](docs/GUIDE.md#the-ecosystem-every-session-the-map-and-changes-that-reach-whoever-depends-on-them).
+
+```bash
+prama-agent plugin install && prama-agent inbox
+```
+
 ## What it checks
 
 | The agent says… | prama-agent checks |
@@ -63,8 +88,8 @@ want nothing to install. **Agent Deck** when outside events (webhooks, GitHub, S
 ## Why bash
 
 The job is gluing tmux, git and the agent CLIs together on a server, and bash plus tmux is what every
-server already has. The cost is about 14,000 lines of bash. They are split into modules with clear
-owners ([ARCHITECTURE](docs/ARCHITECTURE.md)), clean under shellcheck, and covered by about 670
+server already has. The cost is about 15,000 lines of bash. They are split into modules with clear
+owners ([ARCHITECTURE](docs/ARCHITECTURE.md)), clean under shellcheck, and covered by about 750
 end-to-end checks on an isolated tmux server, run in CI on tmux 3.2a, 3.3a and 3.4. The trade-offs, and
 when a rewrite would make sense, are in [ADR-0001](docs/adr/0001-bash-and-tmux.md).
 

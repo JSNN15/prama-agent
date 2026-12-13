@@ -3,10 +3,12 @@
 prama-agent is a control plane for terminal coding agents (Claude Code, Antigravity `agy`; OpenCode
 experimental): bash ≥ 4.4 + a dedicated tmux server + git. Teams (a coordinator plus the executors
 it launches), a message bus, a watchdog fed by CLI hooks, per-executor git worktrees, a live plan,
-shared memory, a full-screen TUI and a Telegram bridge (Python stdlib only).
+shared memory, a full-screen TUI and a Telegram bridge (Python stdlib only). From v7 it also ships a
+Claude Code plugin (`plugins/prama/`): a registry and inbox of every Claude Code session, an ecosystem
+map injected at session start, change notices, a host survey and a security audit (ADR-0007).
 
 Read before changing anything:
-- `docs/ARCHITECTURE.md` — module ownership, source order, internal API and the **25 security
+- `docs/ARCHITECTURE.md` — module ownership, source order, internal API and the **29 security
   invariants**. A change that breaks an invariant is a bug even if the tests pass.
 - `CONTRIBUTING.md` — design principles and workflow. `docs/adr/` — why bash/tmux, the private
   server, hooks, a branch per agent, the append-only plan, i18n.

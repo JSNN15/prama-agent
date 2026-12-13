@@ -15,6 +15,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write       # build provenance (Sigstore)
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,6 +39,21 @@ jobs:
           ' CHANGELOG.md > notes.md
           [ -s notes.md ] || { echo "::error::no CHANGELOG.md section for ${TAG#v}"; exit 1; }
 
+      # What an installing agent downloads and checks: one tarball of the tagged tree, its checksum, and
+      # GitHub's build provenance for it (gh attestation verify, docs/AGENT-INSTALL.md).
+      - name: Build the release tarball and checksums
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          git archive --format=tar.gz --prefix="prama-agent-$TAG/" -o "prama-agent-$TAG.tar.gz" HEAD
+          sha256sum "prama-agent-$TAG.tar.gz" > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: prama-agent-${{ github.ref_name }}.tar.gz
+
       - name: Publish (or update) the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -44,6 +61,8 @@ jobs:
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --notes-file notes.md
+            gh release upload "$TAG" "prama-agent-$TAG.tar.gz" SHA256SUMS --clobber
           else
-            gh release create "$TAG" --verify-tag --title "prama-agent $TAG" --notes-file notes.md
+            gh release create "$TAG" --verify-tag --title "prama-agent $TAG" --notes-file notes.md \
+              "prama-agent-$TAG.tar.gz" SHA256SUMS
           fi

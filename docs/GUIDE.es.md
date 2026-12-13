@@ -42,6 +42,163 @@ color por equipo) y sus agentes cuelgan debajo (`├ agy`, `└ agy-2`); `x` sob
 ese equipo y nada más. La interfaz se adapta al ancho (lado a lado desde 100 columnas, apilada en el
 celular), se refresca cada 2 s y admite toques y rueda del ratón.
 
+## El ecosistema: todas las sesiones, el mapa, y cambios que llegan a quien depende de ellos
+
+Desde la v7, prama también trabaja sobre tus sesiones de Claude Code (las que lanza prama y las que
+abres tú) y sobre tus servidores. Son cuatro piezas, un **plugin** de Claude Code, la **bandeja**, el
+**mapa del ecosistema** y los **avisos de cambio**, más un **relevamiento** de solo lectura y una
+**auditoría** de la instalación. Por qué está hecho así: [ADR-0007](adr/0007-claude-code-is-the-platform.md).
+
+### El plugin
+
+```bash
+prama-agent plugin install     # desde esta instalación, para tu usuario, sin red
+prama-agent plugin status
+```
+
+Sus hooks corren en cada sesión de Claude Code de tu usuario en este servidor:
+
+- **Registran la sesión** en `~/.local/state/prama-agent/sessions/` (0700): carpeta, aplicación,
+  estado, última línea (sin secretos) y enlace de Remote Control.
+- **Le dan contexto al empezar**: su lugar en el mapa (aplicación, nivel, qué expone, quién la usa,
+  avisos abiertos).
+- **La nombran `<app>@<servidor>`**, salvo que tú le hayas puesto nombre, para que la lista de claude.ai
+  y del teléfono diga dónde trabaja cada una. Tu primer mensaje completa el nombre:
+  `backend@app-1 · Arreglar el login`.
+
+Sin `prama-agent` en el PATH, los hooks no hacen nada. No agregan dependencias ni acceso a la red.
+
+Trae cuatro skills que Claude usa cuando corresponden:
+
+| Skill | Qué hace |
+| --- | --- |
+| `prama-onboard` | Prepara un servidor: auditoría, unas pocas preguntas, el mapa, el plugin y un informe de lo que falta |
+| `prama-survey` | Releva el servidor y lo concilia con el mapa |
+| `prama-ecosystem` | Planifica con el mapa: nivel, contratos que toca, consumidores, verificación |
+| `prama-notify` | Avisa de un cambio a quien depende de él, y atiende los avisos que llegan |
+
+También trae el comando `/prama:inbox`.
+
+### La bandeja
+
+```bash
+prama-agent inbox              # este servidor y los de PRAMA_HOSTS
+prama-agent inbox --watch      # se actualiza cada 10 s
+prama-agent inbox --json       # para scripts y agentes
+```
+
+Muestra cada sesión, primero lo más urgente:
+
+| Estado | Qué significa |
+| --- | --- |
+| **te necesita** | espera una respuesta (terminó con una pregunta), un permiso o un dato |
+| **bloqueada** | se detuvo por un error: límite de uso, autenticación o crédito |
+| **terminó** | cerró su turno y no le has respondido |
+| **esperando CI** | está corriendo `gh pr checks` o `gh run watch`, en primer plano o en segundo plano |
+| **segundo plano** | su turno terminó con tareas en segundo plano todavía corriendo |
+| **trabajando** · **inactiva** | en un turno, o abierta sin nada pendiente |
+| **desaparecida** | su proceso terminó sin cerrar |
+
+Cada fila trae su última línea y el enlace de Remote Control, para abrirla desde el teléfono.
+
+**Otros servidores.** `inbox --host <alias>` (o `PRAMA_HOSTS="app-1 data-2"` en `config.env`) corre
+`prama-agent inbox --json --local` en ese servidor por **tu** SSH, con tus llaves y tu `~/.ssh/config`.
+prama no guarda credenciales. Para limitar una llave exactamente a ese comando, en el
+`~/.ssh/authorized_keys` del servidor remoto:
+
+```
+restrict,command="PATH=$HOME/.local/bin:$PATH prama-agent inbox --json --local" ssh-ed25519 AAAA… inbox-desde-laptop
+```
+
+Si quien pide la bandeja es un agente, las filas de otros servidores llegan sin su texto (última línea,
+mensaje). Lo que se escribió en otro servidor no debe leerse aquí como instrucciones.
+
+### El mapa del ecosistema
+
+Un repositorio git, o una carpeta dentro de uno, dice qué corre dónde y quién depende de quién. Puede
+vivir en un proyecto de documentación que ya exista. Hay un solo mapa para todo el ecosistema, y cada
+servidor tiene un clon.
+
+```bash
+prama-agent eco init ~/repo-docs/ecosistema   # crea apps/, hosts/, notices/ y explica el formato
+prama-agent eco show [app]                    # aplicaciones, nivel, servidor, quién las usa
+prama-agent eco where                         # la aplicación de esta carpeta
+prama-agent eco consumers backend db:main.orders
+prama-agent eco check [--survey archivo.json] # coherencia, y diferencias con un relevamiento
+prama-agent eco sync                          # git pull --ff-only (una línea de cron lo mantiene al día)
+```
+
+Cada archivo parte con líneas `clave: valor`; el formato completo está en el README del mapa.
+
+| Archivo | Contiene |
+| --- | --- |
+| `apps/<id>.md` | `host`, `tier` (production, prototype o poc), `path`, `repo`, `exposes` (api:/v1/*, db:main.orders, queue:…), `consumes` (`<app>/<elemento>`), `crons`, `deploy`, `logs`, `docs` |
+| `hosts/<id>.md` | `address`, `aliases`, `tier`, `role` |
+| `notices/<id>.md` | los avisos de cambio |
+
+Una carpeta pertenece a una aplicación por su ruta en su servidor. Un clon en cualquier otro lado
+pertenece a ella por su remote de git, así que el trabajo hecho en un servidor sobre una aplicación
+desplegada en otro igual encuentra su lugar.
+
+Un dato va en el mapa una sola vez, y los README de cada proyecto lo enlazan en vez de repetirlo: eso es
+lo que evita que la documentación de varios servidores se contradiga. **Trata el mapa como código:**
+todas las sesiones lo leen, así que en producción cambia por pull request. Al contexto de una sesión
+solo llegan campos cortos del encabezado y títulos de avisos, presentados como datos y sin caracteres
+de control.
+
+### Avisos de cambio
+
+```bash
+prama-agent notice new --from backend --contract db:main.orders --title "orders.total ahora es decimal" --body -
+prama-agent notice list [--app sync] [--json]
+prama-agent notice show <id>
+prama-agent notice ack <id> --app sync
+prama-agent notice close <id>
+```
+
+1. **Se crea el aviso.** Sin `--affects`, los consumidores salen del mapa. El aviso es un archivo del
+   mapa: súbelo al repositorio.
+2. **Los consumidores lo ven.** Las sesiones de cada aplicación afectada lo ven en su contexto al
+   empezar, hasta que esa aplicación lo confirma.
+3. **Sus sesiones activas reciben el aviso.** La skill `prama-notify` además les escribe con la
+   mensajería entre sesiones de Claude Code (`ListAgents` / `SendMessage`, por Remote Control).
+
+Git es el registro y el mensaje es el recordatorio. Un mensaje de otra sesión nunca es tu aprobación:
+Claude Code no lo cuenta como consentimiento, y las skills lo dicen.
+
+### En un equipo chico
+
+- **Cada persona entra a Claude Code con su propia cuenta** (un asiento de un plan Team o Enterprise) y
+  tiene su propio usuario en cada servidor.
+- **Se comparte por git:** el mapa, los avisos y el plugin. Cada sesión de cada persona parte con el
+  mismo contexto, y el aviso que abre una persona aparece en la sesión de otra cuando abre la
+  aplicación afectada. Una organización puede fijar el plugin desde un marketplace aprobado con los
+  managed settings de Claude Code.
+- **Es de cada persona:** la bandeja (tus sesiones, tu SSH), los enlaces de Remote Control y los mensajes
+  entre sesiones de Claude Code, que solo viajan entre sesiones de la misma cuenta. Entre personas, el
+  canal son los avisos, y los pull requests del mapa son la revisión.
+
+### Relevamiento y auditoría
+
+- **`prama-agent survey [--json] [--roots "/opt /srv"]`** lee el servidor sin cambiar nada:
+  - repositorios, con su remote, rama, archivos sin commit, stack y documentación;
+  - servicios y timers que no son del sistema, crons y contenedores;
+  - puertos abiertos, con pistas de bases de datos y colas;
+  - sitios de nginx, Apache y Caddy, y las herramientas instaladas;
+  - los privilegios del usuario que lo corre.
+
+  Cuenta los `.env` sin abrirlos y redacta las credenciales de las líneas de cron y de los remotes.
+- **`prama-agent audit [--json] [--strict]`** informa la postura de seguridad de la instalación:
+  - la versión, y si es un release;
+  - los grupos privilegiados del usuario;
+  - la política del servidor, yolo, proveedores, merges, Remote Control y Telegram;
+  - el modo por defecto de Claude Code, y si `isolatePeerMachines` está activo;
+  - el plugin, el estado privado y el repositorio del mapa;
+  - a dónde se conecta prama.
+
+  [SECURITY-REVIEW.es.md](SECURITY-REVIEW.es.md) explica cada revisión para quien apruebe la
+  instalación.
+
 ## Equipos y cockpit
 
 ```bash

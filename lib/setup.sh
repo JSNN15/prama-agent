@@ -222,8 +222,11 @@ subcmd_login() {
 # _config_set KEY VALUE — replaces or appends one assignment; only known keys and plain values.
 _config_set() {
   local key=$1 val=$2 f tmp
-  [[ "$key" =~ ^(PRAMA_SKIP_PERMISSIONS|PRAMA_DEFAULT_REMOTE|PRAMA_SWARM_WORKERS|PRAMA_LANG|PRAMA_THEME|PRAMA_TUI_MOUSE|PRAMA_TELEGRAM)$ ]] || die "$(_t 'Unsupported key: %s' "$key")"
-  [[ "$val" =~ ^[A-Za-z0-9:,._-]*$ ]] || die "$(_t "Unsupported value for %s: '%s'" "$key" "$val")"
+  [[ "$key" =~ ^(PRAMA_SKIP_PERMISSIONS|PRAMA_DEFAULT_REMOTE|PRAMA_SWARM_WORKERS|PRAMA_LANG|PRAMA_THEME|PRAMA_TUI_MOUSE|PRAMA_TELEGRAM|PRAMA_ECOSYSTEM|PRAMA_HOSTS)$ ]] || die "$(_t 'Unsupported key: %s' "$key")"
+  local allowed='^[A-Za-z0-9:,._-]*$'
+  # A folder, or a list of SSH host aliases: still nothing a shell would expand.
+  case $key in PRAMA_ECOSYSTEM) allowed='^/[A-Za-z0-9/:,._+-]*$' ;; PRAMA_HOSTS) allowed='^[A-Za-z0-9 ._@-]*$' ;; esac
+  [[ "$val" =~ $allowed ]] || die "$(_t "Unsupported value for %s: '%s'" "$key" "$val")"
   f="$PRAMA_CONFIG_HOME/config.env"
   ensure_private_dir "$PRAMA_CONFIG_HOME"
   # Private like the rest of the config (umask 002 would make it group-writable).
@@ -264,10 +267,11 @@ _setup_lang() {
 }
 
 # The work profile: what a shared or company machine needs, as one block of the user's config.env
-# (replaced as a whole when it is applied again). One provider (Claude), no yolo, no Remote Control,
+# (replaced as a whole when it is applied again). One provider (Claude), no yolo, Remote Control only with --remote,
 # merges as pull requests, no zone discovery (named zones are added), no secrets copied, no Telegram. See docs/HARDENING.md.
 _setup_work_profile() {
-  local f="$PRAMA_CONFIG_HOME/config.env" tmp z name path
+  local f="$PRAMA_CONFIG_HOME/config.env" tmp z name path remote=0
+  [ "${1:-}" = --remote ] && { remote=1; shift; }
   local -a zones=("$@")
   command -v claude >/dev/null 2>&1 || warn "$(_t 'Claude Code is not installed: the work profile uses only claude (see docs/AGENT-INSTALL.md).')"
   ensure_private_dir "$PRAMA_CONFIG_HOME"
@@ -289,7 +293,7 @@ PRAMA_PROFILES="default"
 PRAMA_SWARM_WORKERS="claude:2"
 PRAMA_ALLOW_YOLO=0
 PRAMA_SKIP_PERMISSIONS=0
-PRAMA_DEFAULT_REMOTE=0
+PRAMA_DEFAULT_REMOTE=@REMOTE@
 PRAMA_FLEET_SCOPE="children"
 PRAMA_FLEET_MAX=4
 PRAMA_DISCOVER_ROOTS=""
@@ -298,7 +302,7 @@ PRAMA_WORKTREE_COPY_FILES=""
 PRAMA_TELEGRAM=0
 # <<< prama work profile
 EOF
-  } > "$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$f" || die "$(_t 'Could not write %s' "$f")"
+  } | sed "s/@REMOTE@/$remote/" > "$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$f" || die "$(_t 'Could not write %s' "$f")"
   ok "$(_t 'Work profile written to %s' "$f")"
   for z in ${zones[@]+"${zones[@]}"}; do
     name=${z%%=*} path=${z#*=}
@@ -309,24 +313,26 @@ EOF
 }
 
 subcmd_setup() {
-  local check=0 profile='' a
+  local check=0 profile='' a remote=0
   local -a zones=()
   while (( $# )); do
     case $1 in
       --check) check=1; shift ;;
-      --profile) [ -n "${2:-}" ] || die "$(_t 'Usage: prama-agent setup [--check] [--profile work [--zone <name>=<path>]…]')"
+      --profile) [ -n "${2:-}" ] || die "$(_t 'Usage: prama-agent setup [--check] [--profile work [--remote] [--zone <name>=<path>]…]')"
                  profile=$2; shift 2 ;;
       --profile=*) profile=${1#*=}; shift ;;
-      --zone) [ -n "${2:-}" ] || die "$(_t 'Usage: prama-agent setup [--check] [--profile work [--zone <name>=<path>]…]')"
+      --zone) [ -n "${2:-}" ] && [[ "$2" != -* ]] || die "$(_t 'Usage: prama-agent setup [--check] [--profile work [--remote] [--zone <name>=<path>]…]')"
               zones+=("$2"); shift 2 ;;
       --yes|-y) shift ;;
-      *) die "$(_t 'Usage: prama-agent setup [--check] [--profile work [--zone <name>=<path>]…]')" ;;
+      --remote) remote=1; shift ;;
+      *) die "$(_t 'Usage: prama-agent setup [--check] [--profile work [--remote] [--zone <name>=<path>]…]')" ;;
     esac
   done
-  (( ${#zones[@]} )) && [ -z "$profile" ] && die "$(_t 'Usage: prama-agent setup [--check] [--profile work [--zone <name>=<path>]…]')"
+  { (( ${#zones[@]} )) || (( remote )); } && [ -z "$profile" ] && die "$(_t 'Usage: prama-agent setup [--check] [--profile work [--remote] [--zone <name>=<path>]…]')"
   if [ -n "$profile" ]; then
     [ "$profile" = work ] || die "$(_t "Unknown profile: '%s' (available: work)" "$profile")"
-    _setup_work_profile ${zones[@]+"${zones[@]}"} || return 1
+    local -a wargs=(); (( remote )) && wargs=(--remote)
+    _setup_work_profile ${wargs[@]+"${wargs[@]}"} ${zones[@]+"${zones[@]}"} || return 1
     # Read it back as any command would (zones too: discovery may be off now), then show the result.
     ZONES=() ZONE_DIRS=() ZONE_DESCS=()
     prama_load_config

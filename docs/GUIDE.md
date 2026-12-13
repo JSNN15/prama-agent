@@ -40,6 +40,158 @@ A **zone** is a named working directory, usually a repository: `prama-agent zone
 (or `setup`), `zones scan` lists the repositories not registered yet. Until you register one, every git
 repository under `PRAMA_DISCOVER_ROOTS` (`/opt`, `$HOME`) is a zone.
 
+## The ecosystem: every session, the map, and changes that reach whoever depends on them
+
+From v7, prama also works across your Claude Code sessions, the ones it starts and the ones you start
+yourself, and across your hosts. Four pieces: a Claude Code **plugin**, the **inbox**, the **ecosystem
+map** and **change notices**, plus a read-only **survey** and an **audit** of the installation. Why it
+is built this way: [ADR-0007](adr/0007-claude-code-is-the-platform.md).
+
+### The plugin
+
+```bash
+prama-agent plugin install     # from this installation, for your user; no network
+prama-agent plugin status
+```
+
+Its hooks run in every Claude Code session of your user on this host:
+
+- **They record the session** in `~/.local/state/prama-agent/sessions/` (0700): its folder,
+  application, state, last line and Remote Control link. The last line is stored without secrets.
+- **They give it context at start**: its place in the ecosystem map (application, tier, what it exposes,
+  who uses it, open notices).
+- **They name it `<app>@<host>`**, unless you named it, so the claude.ai and phone lists say where each
+  session works. Your first prompt completes the name: `backend@app-1 · Fix the login page`.
+
+Without `prama-agent` on PATH the hooks do nothing. They add no dependency and no network access.
+
+The plugin also brings four skills that Claude uses when they apply:
+
+| Skill | What it does |
+| --- | --- |
+| `prama-onboard` | Sets up a host: the audit, a few questions, the map, the plugin, and a report of what is missing |
+| `prama-survey` | Reads the host and reconciles it with the map |
+| `prama-ecosystem` | Plans work with the map: tier, contracts touched, consumers, verification |
+| `prama-notify` | Announces a change to the applications that depend on it, and handles notices addressed to you |
+
+It also brings the `/prama:inbox` command.
+
+### The inbox
+
+```bash
+prama-agent inbox              # this host, plus PRAMA_HOSTS
+prama-agent inbox --watch      # refreshed every 10 s
+prama-agent inbox --json       # for scripts and agents
+```
+
+Every session, most urgent first:
+
+| State | Meaning |
+| --- | --- |
+| **needs you** | waiting for an answer (its turn ended on a question), a permission or an input |
+| **blocked** | stopped by an error, such as a usage limit, auth or credit |
+| **finished** | its turn ended and you have not answered since |
+| **waiting CI** | running `gh pr checks` / `gh run watch`, in the foreground or the background |
+| **background** | its turn ended with background tasks still running |
+| **working** · **idle** | in a turn, or open with nothing pending |
+| **gone** | its process ended without closing |
+
+Each row shows its last line and its Remote Control link, so you can open it from the phone.
+
+**Other hosts.** `inbox --host <alias>` (or `PRAMA_HOSTS="app-1 data-2"` in `config.env`) runs
+`prama-agent inbox --json --local` on that host over **your own** SSH, with the keys and
+`~/.ssh/config` you already use. prama stores no credentials. To hold a key to exactly that command, add
+this to the remote host's `~/.ssh/authorized_keys`:
+
+```
+restrict,command="PATH=$HOME/.local/bin:$PATH prama-agent inbox --json --local" ssh-ed25519 AAAA… inbox-from-laptop
+```
+
+When an agent asks for the inbox, the other hosts' rows come without their text (last line, prompt):
+text written on another host is not something an agent here should read as instructions.
+
+### The ecosystem map
+
+One git repository, or a folder inside one, holds what runs where and who depends on whom. An existing
+documentation project can host it. There is one map for the whole ecosystem; each host keeps a clone.
+
+```bash
+prama-agent eco init ~/docs-repo/ecosystem   # lays out apps/, hosts/, notices/ and the format
+prama-agent eco show [app]                   # applications, tier, host, who uses them
+prama-agent eco where                        # this folder's application
+prama-agent eco consumers backend db:main.orders
+prama-agent eco check [--survey file.json]   # consistency, and drift against a host survey
+prama-agent eco sync                         # git pull --ff-only (a cron line keeps each host up to date)
+```
+
+Each file starts with flat `key: value` lines; the map's README has the format.
+
+| File | Holds |
+| --- | --- |
+| `apps/<id>.md` | `host`, `tier` (production, prototype or poc), `path`, `repo`, `exposes` (api:/v1/*, db:main.orders, queue:…), `consumes` (`<app>/<item>`), `crons`, `deploy`, `logs`, `docs` |
+| `hosts/<id>.md` | `address`, `aliases`, `tier`, `role` |
+| `notices/<id>.md` | the change notices |
+
+A folder belongs to an application by its path on its host. A clone anywhere else belongs to it by its
+git remote, so work done on one server for an application deployed on another still finds its place.
+
+A fact goes in the map once. Project READMEs link to it instead of repeating it: that is what keeps
+documentation on several hosts from drifting. **Treat the map as code.** Every session reads it, so
+production maps change through pull requests. Only short front-matter fields and notice titles reach a
+session's context, framed as data and without control characters.
+
+### Change notices
+
+```bash
+prama-agent notice new --from backend --contract db:main.orders --title "orders.total is now decimal" --body -
+prama-agent notice list [--app sync] [--json]
+prama-agent notice show <id>
+prama-agent notice ack <id> --app sync
+prama-agent notice close <id>
+```
+
+1. **Open the notice.** Without `--affects`, the consumers come from the map. The notice is a file in
+   the map: commit it.
+2. **The consumers see it.** Each affected application's sessions see it in their context when they
+   start, until that application acknowledges it.
+3. **Their live sessions are told.** The `prama-notify` skill also messages them with Claude Code's own
+   cross-session messaging (`ListAgents` / `SendMessage`, over Remote Control).
+
+Git is the record, and the message is the nudge. A message from another session is never your
+approval: Claude Code does not count it as consent, and the skills say so too.
+
+### In a small team
+
+- **Each person signs in to Claude Code with their own account** (a seat on a Team or Enterprise plan),
+  and has their own user on each host.
+- **Shared through git:** the map, the notices and the plugin. Every session of every person starts with
+  the same context, and a notice one person opens shows up in another's session when they open the
+  affected application. An organisation can pin the plugin from an approved marketplace with Claude
+  Code's managed settings.
+- **Per person:** the inbox (your sessions, your SSH), Remote Control links, and Claude Code's messages
+  between sessions, which only travel between sessions of the same account. Between people, notices are
+  the channel, and the map's pull requests are the review.
+
+### Survey and audit
+
+- **`prama-agent survey [--json] [--roots "/opt /srv"]`** reads this host without changing it:
+  - repositories, with their remote, branch, uncommitted files, stack and docs;
+  - services and timers outside the operating system's own, cron entries and containers;
+  - listening ports, with hints for databases and queues;
+  - nginx, Apache and Caddy sites, and the tools installed;
+  - the privileges of the user it runs as.
+
+  It counts `.env` files without opening them, and redacts credentials in cron lines and remote URLs.
+- **`prama-agent audit [--json] [--strict]`** reports this installation's security posture:
+  - the version and whether it is a release;
+  - the user's privileged groups;
+  - the host policy, yolo, providers, merges, Remote Control and Telegram;
+  - Claude Code's default mode and whether `isolatePeerMachines` is on;
+  - the plugin, the private state, and the map's repository;
+  - where prama connects.
+
+  [SECURITY-REVIEW.md](SECURITY-REVIEW.md) explains each check, for whoever approves the installation.
+
 ## Teams and the cockpit
 
 ```bash

@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# lib/audit.sh — The security posture of this installation, for the person and for whoever approves it
+# Copyright 2026 Julian Neira Nova
+# Licensed under the Apache License, Version 2.0
+#
+# Public API (see docs/ARCHITECTURE.md):
+#   subcmd_audit    prama-agent audit [--json] [--strict]
+#
+# Read-only. Each finding is ok, info or warn; --strict exits 1 when there is any warn. docs/SECURITY-REVIEW.md
+# explains each check and what prama does and does not do.
+
+_audit_perm() { stat -L -c '%a %U' "$1" 2>/dev/null || stat -L -f '%Lp %Su' "$1" 2>/dev/null; }
+
+subcmd_audit() {
+  local json=0 strict=0
+  while (( $# )); do
+    case $1 in --json) json=1 ;; --strict) strict=1 ;; *) die "$(_t 'Usage: prama-agent audit [--json] [--strict]')" ;; esac
+    shift
+  done
+  local -a rows=()
+  local warns=0
+  _audit_add() { rows+=("$1"$'\t'"$2"$'\t'"$3"$'\t'"$4"); [ "$1" = warn ] && warns=$((warns + 1)); return 0; }
+
+  # Installation: what code runs, and who can change it.
+  local rev='' tag='' clean=yes p
+  rev=$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null)
+  tag=$(git -C "$REPO_ROOT" describe --tags --exact-match 2>/dev/null)
+  [ -n "$(git --no-optional-locks -C "$REPO_ROOT" status --porcelain --untracked-files=no 2>/dev/null)" ] && clean=no
+  if [ -n "$tag" ] && [ "$clean" = yes ]; then _audit_add ok install "version" "$VERSION at release $tag ($REPO_ROOT)"
+  elif [ -n "$rev" ]; then _audit_add warn install "version" "$VERSION at commit $rev, not a release tag$( [ "$clean" = no ] && printf ', with local changes') ($REPO_ROOT)"
+  else _audit_add info install "version" "$VERSION ($REPO_ROOT, not a git checkout)"; fi
+  p=$(_audit_perm "$REPO_ROOT/lib")
+  case ${p%% *} in *[2367]?|*?[2367]) _audit_add warn install "permissions" "$REPO_ROOT/lib is writable by others ($p)" ;; *) _audit_add ok install "permissions" "$REPO_ROOT/lib $p" ;; esac
+
+  # The user agents run as.
+  local g risky=''
+  for g in $(id -Gn 2>/dev/null); do case $g in sudo|wheel|admin|docker|lxd|libvirt|disk|root) risky+="${risky:+ }$g" ;; esac; done
+  if [ "$(id -u)" = 0 ]; then _audit_add warn user "root" "agents run as root: anything an agent does, it does as root"
+  elif [ -n "$risky" ]; then _audit_add warn user "groups" "$(id -un) is in $risky: an agent can reach root or other users' data through them"
+  else _audit_add ok user "groups" "$(id -un), no privileged groups"; fi
+
+  # Policy.
+  local hostcfg=${PRAMA_SYSTEM_CONFIG_DIR:+$PRAMA_SYSTEM_CONFIG_DIR/config.env}
+  if [ -n "$hostcfg" ] && [ -f "$hostcfg" ]; then _audit_add ok policy "host file" "$hostcfg ($(_audit_perm "$hostcfg"))"
+  else _audit_add info policy "host file" "no host policy file (an administrator can fix the policy in ${PRAMA_SYSTEM_CONFIG_DIR:-/etc/prama-agent}/config.env)"; fi
+  if perm_allowed yolo; then _audit_add warn policy "yolo" "agents may run without confirmations (PRAMA_ALLOW_YOLO=0 forbids it)"
+  else _audit_add ok policy "yolo" "agents always ask before acting"; fi
+  _audit_add info policy "providers" "${PRAMA_PROFILES:-default}"
+  _audit_add info policy "agents" "${AGENTS[*]:-}"
+  [ "${PRAMA_MERGE_MODE:-local}" = pr ] && _audit_add ok policy "merges" "as pull requests" || _audit_add info policy "merges" "local merges into the base branch (PRAMA_MERGE_MODE=pr makes them pull requests)"
+  (( ${PRAMA_DEFAULT_REMOTE:-0} )) && _audit_add info policy "remote control" "on by default: sessions are reachable from claude.ai with your account" \
+    || _audit_add info policy "remote control" "off by default"
+  if telegram_enabled; then _audit_add warn policy "telegram" "the Telegram bridge is on: summaries$( (( ${PRAMA_TG_SCREENS:-1} )) && printf ' and screen captures') leave this host"
+  else _audit_add ok policy "telegram" "off"; fi
+  [ -n "${PRAMA_WORKTREE_COPY_FILES:-}" ] && _audit_add info policy "worktree files" "copied into worktrees: $PRAMA_WORKTREE_COPY_FILES"
+
+  # Claude Code's own settings, as far as a file says.
+  local cs="$HOME/.claude/settings.json" mode=''
+  if [ -r "$cs" ]; then
+    mode=$(jq -r '.permissions.defaultMode // empty' "$cs" 2>/dev/null)
+    case $mode in bypassPermissions) _audit_add warn claude "default mode" "$cs starts every session without confirmations" ;;
+                  '') _audit_add ok claude "default mode" "not set in ~/.claude/settings.json" ;;
+                  *) _audit_add info claude "default mode" "$mode" ;; esac
+    [ "$(jq -r '.isolatePeerMachines // false' "$cs" 2>/dev/null)" = true ] \
+      && _audit_add ok claude "peer machines" "messages to sessions on other machines need approval (isolatePeerMachines)" \
+      || _audit_add info claude "peer machines" "messages between your sessions on different machines need no approval (isolatePeerMachines: true asks first)"
+  fi
+  local mf
+  for mf in /etc/claude-code/managed-settings.json "/Library/Application Support/ClaudeCode/managed-settings.json"; do
+    [ -r "$mf" ] && _audit_add ok claude "managed settings" "$mf"
+  done
+  if [ -r "$HOME/.claude/plugins/installed_plugins.json" ] && grep -q '"prama@' "$HOME/.claude/plugins/installed_plugins.json" 2>/dev/null; then
+    _audit_add ok claude "plugin" "prama installed: its hooks record every session's state in $(sessions_dir) and add the ecosystem map to each session's context"
+  else
+    _audit_add info claude "plugin" "prama plugin not installed (prama-agent plugin install)"
+  fi
+
+  # Private state.
+  p=$(_audit_perm "$PRAMA_STATE_HOME")
+  case ${p%% *} in 700) _audit_add ok state "directory" "$PRAMA_STATE_HOME $p" ;; *) _audit_add warn state "directory" "$PRAMA_STATE_HOME is $p (expected 700)" ;; esac
+  local f
+  for f in "$PRAMA_CONFIG_HOME/config.env" "$PRAMA_CONFIG_HOME/providers.env" "$PRAMA_CONFIG_HOME/telegram.env" \
+           ${PRAMA_SYSTEM_CONFIG_DIR:+"$PRAMA_SYSTEM_CONFIG_DIR/providers.env" "$PRAMA_SYSTEM_CONFIG_DIR/telegram.env"}; do
+    [ -f "$f" ] || continue
+    p=$(_audit_perm "$f")
+    # config.env holds settings; providers.env and telegram.env hold keys: only the user reads those.
+    case ${f##*/}:${p%% *} in
+      config.env:600|config.env:400|config.env:644|config.env:640|*:600|*:400) _audit_add ok state "config" "$f $p" ;;
+      *) _audit_add warn state "config" "$f is $p (keys must be 600)" ;;
+    esac
+  done
+
+  # The ecosystem map ends up in every session's context: who can change it matters.
+  local d
+  if d=$(eco_dir 2>/dev/null); then
+    if git -C "$d" rev-parse --git-dir >/dev/null 2>&1; then
+      _audit_add ok ecosystem "map" "$d (git: $(git -C "$d" remote get-url origin 2>/dev/null | sed -E 's#://[^/@]*@#://#' || echo 'no remote'))"
+    else _audit_add warn ecosystem "map" "$d is not in a git repository: changes to what every session reads are not reviewed"; fi
+  else _audit_add info ecosystem "map" "no ecosystem map (PRAMA_ECOSYSTEM)"; fi
+  [ -n "${PRAMA_HOSTS:-}" ] && _audit_add info ecosystem "other hosts" "read over your SSH: $PRAMA_HOSTS"
+
+  # Where prama itself connects (Claude Code's own traffic is Claude Code's).
+  local net="none on its own"
+  telegram_enabled && net="api.telegram.org (Telegram bridge)"
+  local mapnet=''
+  d=$(eco_dir 2>/dev/null) && mapnet="; the map's git remote on prama-agent eco sync"
+  _audit_add info network "prama" "$net; github.com only on prama-agent update; ssh to PRAMA_HOSTS when prama-agent inbox runs (yours, or an agent's through /prama:inbox)$mapnet"
+
+  if (( json )); then
+    { for f in "${rows[@]}"; do printf '%s\n' "$f"; done; } | jq -R -s -c --arg v "$VERSION" --arg host "$(host_id)" --argjson w "$warns" \
+      '{prama:$v, host:$host, warnings:$w, findings:[split("\n")[] | select(. != "") | split("\t") | {level:.[0], area:.[1], check:.[2], detail:.[3]}]}'
+  else
+    local lv area chk det
+    for f in "${rows[@]}"; do
+      IFS=$'\t' read -r lv area chk det <<< "$f"
+      case $lv in
+        ok)   printf ' %s✔%s %-10s %-15s %s\n' "${C_LIVE:-}" "${C_OFF:-}" "$area" "$chk" "$det" ;;
+        warn) printf ' %s▲%s %-10s %-15s %s\n' "${C_BRASS:-}" "${C_OFF:-}" "$area" "$chk" "$det" ;;
+        *)    printf ' • %-10s %-15s %s\n' "$area" "$chk" "$det" ;;
+      esac
+    done
+    printf '\n %s\n' "$(_t '%s warnings · details and what each check means: docs/SECURITY-REVIEW.md' "$warns")"
+  fi
+  (( ! strict || warns == 0 ))
+}

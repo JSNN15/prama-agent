@@ -1,0 +1,12 @@
+{
+  "name": "prama-agent",
+  "description": "prama-agent's Claude Code plugin: every session in one inbox, the ecosystem map in every session's context, and skills to survey hosts and announce changes",
+  "owner": { "name": "Julian Neira Nova", "url": "https://github.com/JSNN15" },
+  "plugins": [
+    {
+      "name": "prama",
+      "source": "./plugins/prama",
+      "description": "Session registry and inbox, ecosystem context at session start, survey / ecosystem / notify skills"
+    }
+  ]
+}

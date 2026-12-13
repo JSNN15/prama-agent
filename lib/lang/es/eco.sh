@@ -1,0 +1,32 @@
+# shellcheck shell=bash disable=SC2034
+# Spanish catalog for lib/eco.sh (msgid = English text; see lib/i18n.sh)
+I18N+=(
+  ['No ecosystem map: set one up with prama-agent eco init <folder> (PRAMA_ECOSYSTEM).']='No hay mapa del ecosistema: créalo con prama-agent eco init <carpeta> (PRAMA_ECOSYSTEM).'
+  ['Not a survey (prama-agent survey --json): %s']='No es un relevamiento (prama-agent survey --json): %s'
+  ['Map checked: %s applications, %s hosts, %s notices · %s errors, %s warnings']='Mapa revisado: %s aplicaciones, %s servidores, %s avisos · %s errores, %s advertencias'
+  ['Usage: prama-agent eco init <folder>  (a folder in a git repository: an existing documentation project works)']='Uso: prama-agent eco init <carpeta>  (una carpeta en un repositorio git: sirve un proyecto de documentación existente)'
+  ['Ecosystem map at %s (PRAMA_ECOSYSTEM in your config). Next: the prama-survey skill fills it from what this host has.']='Mapa del ecosistema en %s (PRAMA_ECOSYSTEM en tu configuración). Siguiente paso: la skill prama-survey lo llena con lo que hay en este servidor.'
+  ['%s is not in a git repository: the map needs one to be shared and reviewed (git init, then push it).']='%s no está en un repositorio git: el mapa necesita uno para compartirse y revisarse (git init y luego push).'
+  ["No application '%s' in the map."]="No hay ninguna aplicación '%s' en el mapa."
+  ['APPLICATION']='APLICACIÓN'
+  ['TIER']='NIVEL'
+  ['HOST']='SERVIDOR'
+  ['USED BY']='LA USAN'
+  ['Usage: prama-agent eco consumers <application> [item]']='Uso: prama-agent eco consumers <aplicación> [elemento]'
+  ['Map up to date (%s).']='Mapa al día (%s).'
+  ['Could not update the map in %s (git pull --ff-only).']='No se pudo actualizar el mapa en %s (git pull --ff-only).'
+  ['Usage: prama-agent eco init|show|where|context|consumers|check|sync|path']='Uso: prama-agent eco init|show|where|context|consumers|check|sync|path'
+  ['Usage: prama-agent notice new --from <app> --title <text> [--contract <item>] [--affects a,b] [--body <text>|-]']='Uso: prama-agent notice new --from <app> --title <texto> [--contract <elemento>] [--affects a,b] [--body <texto>|-]'
+  ['Nobody in the map uses %s%s: name the applications with --affects.']='Nadie en el mapa usa %s%s: indica las aplicaciones con --affects.'
+  ['Notice %s for %s: %s']='Aviso %s para %s: %s'
+  ['Commit it to the map (a pull request on a production map), then tell the live sessions of: %s']='Súbelo al mapa (con pull request si el mapa es de producción) y avisa a las sesiones activas de: %s'
+  ['No open notices.']='No hay avisos abiertos.'
+  ['pending: %s']='pendientes: %s'
+  ["No notice '%s'."]="No existe el aviso '%s'."
+  ['Usage: prama-agent notice ack <id> --app <application>']='Uso: prama-agent notice ack <id> --app <aplicación>'
+  ["Notice '%s' does not affect '%s'."]="El aviso '%s' no afecta a '%s'."
+  ['%s acknowledged %s.']='%s confirmó %s.'
+  ['Every affected application has acknowledged it: close it with prama-agent notice close %s once the old shape is gone.']='Todas las aplicaciones afectadas lo confirmaron: ciérralo con prama-agent notice close %s cuando la forma antigua ya no exista.'
+  ['Notice %s closed.']='Aviso %s cerrado.'
+  ['Usage: prama-agent notice new|list|show|ack|close']='Uso: prama-agent notice new|list|show|ack|close'
+)
