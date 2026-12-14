@@ -298,8 +298,40 @@ EOF
   [ -f "$d/notices/README.md" ] || printf '%s\n' 'Change notices: prama-agent notice new / list / ack / close.' > "$d/notices/README.md"
 }
 
+# _eco_inventory <file> → the file as JSON, normalised to {apps:[…], hosts:[…]}, each entry with an id.
+# An organisation's inventory (a service manifest, a server list) is read where it is, as data: JSON with jq,
+# YAML with PyYAML's safe_load or yq. Accepted shapes: {apps|services|applications: [...] or {id: {...}}},
+# {hosts|servers: ...}, or a bare list of applications. Fields: id (or name, or the key), host (or server),
+# path (or dir), tier (or env, environment), and the map's own field names.
+_eco_inventory() {
+  local f=$1 raw
+  [ -r "$f" ] && [ -f "$f" ] || die "$(_t 'Cannot read the inventory %s' "$f")"
+  case ${f,,} in
+    *.yaml|*.yml)
+      if command -v python3 >/dev/null 2>&1 && python3 -I -c 'import yaml' 2>/dev/null; then
+        raw=$(python3 -I -c 'import json, sys, yaml
+json.dump(yaml.safe_load(open(sys.argv[1], encoding="utf-8")), sys.stdout, default=str)' "$f" 2>/dev/null)
+      elif command -v yq >/dev/null 2>&1; then
+        raw=$(yq -o=json '.' "$f" 2>/dev/null || yq '.' "$f" 2>/dev/null)
+      else
+        die "$(_t 'Reading YAML needs python3 with PyYAML, or yq: convert %s to JSON, or install one.' "$f")"
+      fi ;;
+    *) raw=$(cat "$f") ;;
+  esac
+  jq -c '
+    def items(k): (.[k] // empty) | if type == "object" then to_entries | map((.value | if type == "object" then . else {} end) + {id: (.value.id? // .key)})
+                                     elif type == "array" then map(select(type == "object") | . + {id: (.id // .name)}) else [] end;
+    def norm: {id: (.id // "" | tostring), host: ((.host // .server // "") | tostring), path: ((.path // .dir // "") | tostring),
+               tier: ((.tier // .env // .environment // "") | tostring | ascii_downcase)} + (. | with_entries(select(.key | IN("name","kind","repo","deploy","verify","logs","docs","crons","exposes","consumes","address","aliases","role")))
+               | map_values(if type == "array" then map(tostring) | join(", ") else tostring end));
+    if type == "array" then {apps: [.[] | select(type == "object") | . + {id: (.id // .name)}]} else . end
+    | {apps: ([items("apps"), items("services"), items("applications")] | add // [] | map(norm) | map(select(.id != ""))),
+       hosts: ([items("hosts"), items("servers")] | add // [] | map(norm) | map(select(.id != "")))}' <<< "$raw" 2>/dev/null \
+    || die "$(_t 'Not an inventory prama can read (JSON or YAML with apps/services and hosts/servers): %s' "$f")"
+}
+
 _eco_check() {
-  local survey=${1:-} json=${2:-0} id x c h errs=0 warns=0
+  local survey=${1:-} json=${2:-0} against=${3:-} id x c h errs=0 warns=0
   local -a out=()
   _eco_add() { out+=("$1"$'\t'"$2"$'\t'"$3"); [ "$1" = error ] && errs=$((errs + 1)); [ "$1" = warn ] && warns=$((warns + 1)); return 0; }
   local -A hosts=() apps=()
@@ -359,6 +391,35 @@ _eco_check() {
       (( mapped )) || _eco_add info "$here" "repository not in the map: $x"
     done < <(jq -r '.repos[].path' "$survey")
   fi
+  if [ -n "$against" ]; then
+    # Another inventory, compared and never copied: what one has and the other lacks, and where they disagree.
+    local inv src k mine theirs kind sid
+    src=$(_eco_v "${against##*/}" 120)
+    inv=$(_eco_inventory "$against") || exit 1
+    for kind in apps hosts; do
+      local -A inv_ids=()
+      while IFS= read -r id; do
+        [ -n "$id" ] || continue
+        inv_ids[$id]=1
+        sid=$(_eco_v "$id" 80)
+        if [ "$kind" = apps ]; then is_in "$id" ${ECO_APPS[@]+"${ECO_APPS[@]}"} || { _eco_add info "$sid" "in $src, not in the map"; continue; }
+        else is_in "$id" ${ECO_HOSTS[@]+"${ECO_HOSTS[@]}"} || { _eco_add info "host $sid" "in $src, not in the map"; continue; }; fi
+        for k in host path tier; do
+          [ "$kind" = hosts ] && [ "$k" != tier ] && continue
+          if [ "$kind" = apps ]; then mine=${ECO_APP[$id.$k]:-}; else mine=${ECO_HOST[$id.$k]:-}; fi
+          theirs=$(jq -r --arg kind "$kind" --arg id "$id" --arg k "$k" '.[$kind][] | select(.id == $id) | .[$k]' <<< "$inv" | head -n 1)
+          [ -n "$mine" ] && [ -n "$theirs" ] && [ "${mine%/}" != "${theirs%/}" ] \
+            && _eco_add warn "$( [ "$kind" = hosts ] && printf 'host ')$id" "$k differs: the map says '$(_eco_v "$mine" 80)', $src says '$(_eco_v "$theirs" 80)'"
+        done
+      done < <(jq -r --arg kind "$kind" '.[$kind][].id' <<< "$inv")
+      if [ "$kind" = apps ]; then
+        for id in ${ECO_APPS[@]+"${ECO_APPS[@]}"}; do [ -n "${inv_ids[$id]:-}" ] || _eco_add info "$id" "in the map, not in $src"; done
+      else
+        for id in ${ECO_HOSTS[@]+"${ECO_HOSTS[@]}"}; do [ -n "${inv_ids[$id]:-}" ] || _eco_add info "host $id" "in the map, not in $src"; done
+      fi
+      unset inv_ids
+    done
+  fi
   if (( json )); then
     { for x in ${out[@]+"${out[@]}"}; do printf '%s\n' "$x"; done; } \
       | jq -R -s -c --argjson e "$errs" --argjson w "$warns" \
@@ -371,6 +432,40 @@ _eco_check() {
     ok "$(_t 'Map checked: %s applications, %s hosts, %s notices · %s errors, %s warnings' "${#ECO_APPS[@]}" "${#ECO_HOSTS[@]}" "${#ECO_NOTES[@]}" "$errs" "$warns")"
   fi
   (( errs == 0 ))
+}
+
+# _eco_import <file> [--dry-run] — start the map from an existing inventory: one apps/<id>.md or hosts/<id>.md
+# for each entry the map does not have yet. Files that exist are never touched, ids that are not safe file
+# names are skipped, and every value goes through _eco_v (one line, no control characters, capped). It
+# writes files only: the person reviews them and commits them by pull request like any map change.
+_eco_import() {
+  local f='' dry=0 a inv d kind id path k v n=0 skipped=0
+  for a in "$@"; do case $a in --dry-run|-n) dry=1 ;; -*) die "$(_t 'Usage: prama-agent eco import <inventory.json|yaml> [--dry-run]')" ;; *) f=$a ;; esac; done
+  [ -n "$f" ] || die "$(_t 'Usage: prama-agent eco import <inventory.json|yaml> [--dry-run]')"
+  inv=$(_eco_inventory "$f") || exit 1
+  d=$(eco_dir)
+  for kind in apps hosts; do
+    while IFS= read -r id; do
+      [ -n "$id" ] || continue
+      if ! [[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$ ]]; then
+        warn "$(_t "Skipped '%s': not a valid id (letters, digits, . _ -)" "$(_eco_v "$id" 80)")"; skipped=$((skipped + 1)); continue
+      fi
+      path="$d/$kind/$id.md"
+      if [ -e "$path" ] || [ -L "$path" ]; then skipped=$((skipped + 1)); continue; fi
+      n=$((n + 1))
+      if (( dry )); then printf '  + %s/%s.md\n' "$kind" "$id"; continue; fi
+      {
+        printf -- '---\nid: %s\n' "$id"
+        while IFS=$'\t' read -r k v; do
+          [ -n "$v" ] && [ "$k" != id ] && printf '%s: %s\n' "$k" "$(_eco_v "$v" 400)"
+        done < <(jq -r --arg kind "$kind" --arg id "$id" '.[$kind][] | select(.id == $id) | to_entries[] | "\(.key)\t\(.value | gsub("[\t\n\r]"; " "))"' <<< "$inv")
+        printf -- '---\n%s\n' "$(_t 'Imported from %s: check it, then link the documentation here.' "$(_eco_v "${f##*/}" 120)")"
+      } > "$path" || die "$(_t 'Could not write %s' "$path")"
+      printf '  + %s/%s.md\n' "$kind" "$id"
+    done < <(jq -r --arg kind "$kind" '.[$kind][].id' <<< "$inv")
+  done
+  if (( dry )); then ok "$(_t '%s entries would be added, %s skipped (already in the map, or not a valid id). Nothing written.' "$n" "$skipped")"
+  else ok "$(_t '%s entries added, %s skipped. Next: prama-agent eco check, then commit the map on a branch and open a pull request.' "$n" "$skipped")"; fi
 }
 
 # "api:/v1/*" in exposes covers "api:/v1/leads".
@@ -446,14 +541,17 @@ subcmd_eco() {
       eco_consumers "$1" "${2:-}" ;;
     check)
       _eco_need
-      local survey='' json=0
-      while (( $# )); do case $1 in --survey) survey=${2:-}; shift ;; --json) json=1 ;; esac; shift; done
-      _eco_check "$survey" "$json" ;;
+      local survey='' json=0 against=''
+      while (( $# )); do case $1 in --survey) survey=${2:-}; shift ;; --against) against=${2:-}; shift ;; --json) json=1 ;; esac; shift; done
+      _eco_check "$survey" "$json" "$against" ;;
+    import)
+      _eco_need
+      _eco_import "$@" ;;
     sync)
       local d; d=$(eco_dir) || die "$(_t 'No ecosystem map: set one up with prama-agent eco init <folder> (PRAMA_ECOSYSTEM).')"
       timeout 60 git -C "$d" pull -q --ff-only && ok "$(_t 'Map up to date (%s).' "$d")" \
         || die "$(_t 'Could not update the map in %s (git pull --ff-only).' "$d")" ;;
-    *) die "$(_t 'Usage: prama-agent eco init|show|where|context|consumers|check|sync|path')" ;;
+    *) die "$(_t 'Usage: prama-agent eco init|show|where|context|consumers|check|import|sync|path')" ;;
   esac
 }
 

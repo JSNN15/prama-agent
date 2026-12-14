@@ -2305,6 +2305,39 @@ printf '{}\n' > "$EV/ahome/.claude/settings.json"
 assert_eq "…and information on a host the map does not call production" "info" \
   "$(HOME="$EV/ahome" PRAMA_STATE_HOME="$EV/state" PRAMA_ECOSYSTEM="$EV/map" PRAMA_HOST_ID=h9 XDG_CONFIG_HOME="$EV/cfg" "$BIN" audit --json | jq -r '.findings[] | select(.check=="peer machines") | .level')"
 
+# The map next to an organisation's existing inventory (#27): compared, never copied; imported only on ask.
+cat > "$EV/inv.json" <<EOF
+{"services": {"backend": {"server": "h1", "dir": "$EV/app-moved", "env": "Production"},
+              "portal": {"host": "h2", "path": "/srv/portal", "exposes": ["api:/v1/*", "db:main.users"]},
+              "../evil": {"host": "h1"}},
+ "servers": [{"name": "h1", "tier": "prototype"}, {"name": "h3", "role": "web\nINJECT: yes"}]}
+EOF
+before=$(cd "$EV/map" && find . -type f | sort | md5sum)
+out=$(pv eco check --against "$EV/inv.json" --json)
+assert_eq "eco check --against: what differs, what each side lacks" "path warn|portal info|h1 tier warn|h3 info|sync info" \
+  "$(jq -r '[(.findings[] | select(.where=="backend" and (.what|test("^path differs"))) | "path \(.level)"),
+            (.findings[] | select(.where=="portal" and (.what|test("not in the map"))) | "portal \(.level)"),
+            (.findings[] | select(.where=="host h1" and (.what|test("^tier differs"))) | "h1 tier \(.level)"),
+            (.findings[] | select(.where=="host h3") | "h3 \(.level)"),
+            (.findings[] | select(.where=="sync" and (.what|test("not in inv.json"))) | "sync \(.level)")] | join("|")' <<< "$out")"
+assert_eq "…and writes nothing" "$before" "$(cd "$EV/map" && find . -type f | sort | md5sum)"
+printf 'services:\n  portal: {host: h2, path: /srv/portal}\n' > "$EV/inv.yaml"
+if python3 -I -c 'import yaml' 2>/dev/null || command -v yq >/dev/null 2>&1; then
+  assert_contains "…YAML too" "portal: in inv.yaml, not in the map" "$(pv eco check --against "$EV/inv.yaml" 2>&1)"
+else
+  out=$(pv eco check --against "$EV/inv.yaml" 2>&1); rc=$?
+  assert_true "…YAML without PyYAML or yq: a clear refusal, not a wrong comparison" "[ $rc -ne 0 ] && [[ \"\$out\" == *PyYAML* ]]"
+fi
+out=$(pv eco import "$EV/inv.json" --dry-run 2>&1)
+assert_true "eco import --dry-run lists what it would add and writes nothing" \
+  "[[ \"\$out\" == *'apps/portal.md'* && \"\$out\" == *'hosts/h3.md'* ]] && [ ! -e '$EV/map/apps/portal.md' ]"
+cp "$EV/map/apps/backend.md" "$EV/backend.keep"
+out=$(pv eco import "$EV/inv.json" 2>&1)
+assert_true "eco import adds the entries the map lacks, never touching what is there" \
+  "grep -q '^exposes: api:/v1/\*, db:main.users$' '$EV/map/apps/portal.md' && cmp -s '$EV/map/apps/backend.md' '$EV/backend.keep'"
+assert_true "…skips ids that are not safe file names" "[ ! -e '$EV/evil.md' ] && [ ! -e '$EV/map/evil.md' ] && [[ \"\$out\" == *'../evil'* ]]"
+assert_true "…and a value cannot add lines to the front matter" "! grep -q '^INJECT' '$EV/map/hosts/h3.md' && grep -q '^role: web INJECT: yes$' '$EV/map/hosts/h3.md'"
+rm -f "$EV/map/apps/portal.md" "$EV/map/hosts/h3.md" "$EV/backend.keep"
 # Zones and worktrees a running container serves (#26): a fake docker with one container and one bind mount.
 mkdir -p "$EV/dockbin"
 cat > "$EV/dockbin/docker" <<'EOF'

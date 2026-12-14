@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.3.0] - 2026-12-14
+
+### Added
+- **The map next to an inventory you already have.** `eco check --against <file>` compares the map with
+  an organisation's service manifest or server list (JSON, or YAML through PyYAML or `yq`): entries one
+  has and the other lacks, and host, path or tier that disagree. It writes nothing. `eco import <file>
+  [--dry-run]` starts the map from it: one `apps/` or `hosts/` file for each entry the map lacks, never
+  touching one that exists, skipping ids that are not safe file names, every value on one line.
+
 ## [7.2.0] - 2026-12-14
 
 ### Added
