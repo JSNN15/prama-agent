@@ -33,6 +33,36 @@ _audit_production_host() {
   return 0
 }
 
+# _audit_mounts <launch: 1 prama launches agents here> → rows for zones (and their worktrees) that a running
+# container sees through a bind mount. Only where mounts come from and go is read (sv_bind_mounts).
+_audit_mounts() {
+  command -v docker >/dev/null 2>&1 || command -v podman >/dev/null 2>&1 || return 0
+  local m rc i name dir wt hit c src dst n=0 found=0 lvl=warn
+  m=$(sv_bind_mounts); rc=$?
+  (( rc == 2 )) && [ -z "$m" ] && { _audit_add info containers "mounts" "a container tool is installed but cannot list containers here: zones were not checked against bind mounts"; return 0; }
+  [ -n "$m" ] && n=$(grep -c . <<< "$m")
+  (( $1 )) || lvl=info
+  for i in "${!ZONES[@]}"; do
+    name=${ZONES[$i]} dir=${ZONE_DIRS[$i]:-}
+    [ -d "$dir" ] || continue
+    hit=$(sv_mounts_of "$dir" "$m" | head -n 1)
+    if [ -n "$hit" ]; then
+      IFS=$'\t' read -r c src dst <<< "$hit"
+      found=1
+      _audit_add "$lvl" containers "mounted zone" "zone $name ($dir) is mounted in container $c at $dst (from $src): a merge there is a deploy$( (( $1 )) || printf ' (context only: prama merges nothing here)'). Point the zone at a clone, or PRAMA_MERGE_MODE=pr"
+      continue
+    fi
+    wt="${PRAMA_WORKTREE_ROOT:-$(dirname "$dir")/.prama-worktrees}/$(basename "$dir")"
+    hit=$(sv_mounts_of "$wt" "$m" | head -n 1)
+    [ -n "$hit" ] || continue
+    IFS=$'\t' read -r c src dst <<< "$hit"
+    found=1
+    _audit_add "$lvl" containers "mounted worktrees" "the worktrees of zone $name ($wt) are inside a bind mount of container $c ($src → $dst): what agents write there, that container sees"
+  done
+  (( found )) || _audit_add ok containers "mounts" "no zone or worktree is in a running container's bind mount ($n bind mounts checked)"
+  return 0
+}
+
 subcmd_audit() {
   local json=0 strict=0
   while (( $# )); do
@@ -91,6 +121,9 @@ subcmd_audit() {
   if [ -n "$secrets" ]; then _audit_add warn policy "worktree files" "copied into every worktree and merge test: $secrets (secrets duplicated in each agent's branch; PRAMA_WORKTREE_COPY_FILES=\"\" copies none)"
   elif [ -n "${PRAMA_WORKTREE_COPY_FILES:-}" ]; then _audit_add info policy "worktree files" "copied into worktrees: $PRAMA_WORKTREE_COPY_FILES"
   else _audit_add ok policy "worktree files" "none copied into worktrees"; fi
+
+  # Zones and their worktrees inside a running container's bind mount: a merge there is a deploy.
+  _audit_mounts "$launch"
 
   # Claude Code's own settings, as far as a file says.
   local cs="$HOME/.claude/settings.json" mode=''

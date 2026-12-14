@@ -5,6 +5,8 @@
 #
 # Public API (see docs/ARCHITECTURE.md):
 #   subcmd_survey    prama-agent survey [--json] [--roots "<dir> …"] [--depth N]
+#   sv_bind_mounts   the bind mounts of running containers (also read by audit and zones add)
+#   sv_mounts_of     which of those mounts a folder is, holds or contains
 #
 # Each section has its own time limit and is skipped when its tool is missing or not allowed. It never
 # opens .env files (it counts them), never runs anything with sudo, and redacts credentials in cron lines
@@ -142,6 +144,43 @@ _sv_containers() {
   done
 }
 
+# sv_bind_mounts → "<tool>\t<container>\t<source>\t<destination>\t<rw>" for each bind mount of a running
+# container (docker, podman): only where they come from and where they go, never the container's environment.
+# Returns 2 when a container tool is installed but cannot list containers (no permission, no daemon).
+sv_bind_mounts() {
+  local tool rc=0
+  local -a ids
+  for tool in docker podman; do
+    command -v "$tool" >/dev/null 2>&1 || continue
+    if ! ids=$(_sv_t "$tool" ps -q </dev/null); then rc=2; continue; fi
+    mapfile -t ids <<< "$ids"
+    [ -n "${ids[0]:-}" ] || continue
+    _sv_t "$tool" inspect --format \
+      '{{$n := .Name}}{{range .Mounts}}{{if eq .Type "bind"}}{{$n}}{{"\t"}}{{.Source}}{{"\t"}}{{.Destination}}{{"\t"}}{{.RW}}{{"\n"}}{{end}}{{end}}' \
+      "${ids[@]}" </dev/null | while IFS=$'\t' read -r n src dst rw; do
+        [ -n "$src" ] && printf '%s\t%s\t%s\t%s\t%s\n' "$tool" "${n#/}" "$src" "$dst" "${rw:-true}"
+      done
+  done
+  return $rc
+}
+
+# sv_mounts_of <dir> [<sv_bind_mounts output>] → "<container>\t<source>\t<destination>" for each bind mount
+# that is <dir>, holds it, or lies inside it: a change in <dir> is then a change in what that container sees.
+sv_mounts_of() {
+  local dir m tool n src dst rw
+  dir=$(readlink -f "$1" 2>/dev/null) || dir=$1
+  dir=${dir%/}
+  [ -n "$dir" ] || return 0
+  if (( $# > 1 )); then m=$2; else m=$(sv_bind_mounts); fi
+  while IFS=$'\t' read -r tool n src dst rw; do
+    [ -n "$src" ] || continue
+    src=${src%/}
+    [ "$dir" = "$src" ] || [[ "$dir" == "$src"/* ]] || [[ "$src" == "$dir"/* ]] || continue
+    printf '%s\t%s\t%s\n' "$n" "${src:-/}" "$dst"
+  done <<< "$m"
+  return 0
+}
+
 _sv_ports() {
   command -v ss >/dev/null 2>&1 || return 0
   _sv_t ss -ltnH | awk '{print $4}' | sort -u | while read -r a; do
@@ -210,13 +249,15 @@ subcmd_survey() {
     shift
   done
   [ -n "$roots" ] || roots="/opt /srv /var/www $HOME"
-  local out
+  local out mounts
+  mounts=$(sv_bind_mounts | jq -R -s -c '[split("\n")[] | select(. != "") | split("\t") |
+    {tool:.[0], container:.[1], source:.[2], destination:.[3], rw:(.[4] == "true")}]')
   out=$(jq -n -c \
     --argjson host "$(_sv_host)" --argjson user "$(_sv_user)" \
     --argjson repos "$(_sv_repos "$roots" "$depth" | jq -s -c '.')" \
     --argjson services "$(_sv_services | jq -s -c '.')" \
     --argjson crons "$(_sv_crons | jq -s -c '.')" \
-    --argjson containers "$(_sv_containers | jq -s -c '.')" \
+    --argjson containers "$(_sv_containers | jq -s -c '.')" --argjson mounts "${mounts:-[]}" \
     --argjson ports "$(_sv_ports | jq -s -c '.')" \
     --argjson web "$(_sv_web | jq -R -s -c '[split("\n")[] | select(. != "") | split("\t") |
         {server:.[0], file:.[1], names:(.[2]|split(" ")|map(select(. != ""))), upstreams:(.[3]|split(" ")|map(select(. != ""))),
@@ -224,7 +265,8 @@ subcmd_survey() {
     --argjson tools "$(_sv_tools | jq -s -c '.')" \
     --arg roots "$roots" --arg version "$VERSION" \
     '{prama:$version, roots:($roots|split(" ")), host:$host, user:$user, repos:$repos, services:$services, crons:$crons,
-      containers:$containers, ports:$ports, web:$web, tools:$tools}') || die "$(_t 'The survey could not be assembled.')"
+      containers:($containers | map(. as $c | .mounts = [$mounts[] | select(.tool == $c.tool and .container == $c.name)
+        | {source, destination, rw}])), ports:$ports, web:$web, tools:$tools}') || die "$(_t 'The survey could not be assembled.')"
   if (( json )); then printf '%s\n' "$out"; return 0; fi
   jq -r '
     "# Host \(.host.id) · surveyed \(.host.surveyed_at)",
@@ -247,7 +289,8 @@ subcmd_survey() {
     (.crons[] | "- \(.entry)  (\(.source))"),
     "",
     "## Containers (\(.containers|length))",
-    (.containers[] | "- \(.name) · \(.image) · \(.status)" + (if .ports != "" then " · \(.ports)" else "" end)),
+    (.containers[] | "- \(.name) · \(.image) · \(.status)" + (if .ports != "" then " · \(.ports)" else "" end)
+       + ([(.mounts // [])[] | "\n  - bind \(.source) → \(.destination)" + (if .rw then "" else " (read-only)" end)] | join(""))),
     "",
     "## Listening ports",
     (.ports[] | "- \(.address)" + (if .hint != "" then " (\(.hint))" else "" end)),

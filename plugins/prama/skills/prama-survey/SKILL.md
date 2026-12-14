@@ -41,6 +41,9 @@ For each one, write what you found and where.
    - uncommitted changes in a production checkout;
    - a database port listening on all addresses;
    - services running from a home folder;
+   - a container serving a repository's folder through a bind mount: a change there is a deploy. Write the
+     real path under that application's `deploy:` (for example `git pull, then docker restart web`) and how
+     to check it under `verify:`, and say whether a zone points there;
    - a user in `docker`, `sudo` or similar groups;
    - repositories with no documentation.
 6. **Drift between documents.** The map, a project's README and the documentation project disagree about
