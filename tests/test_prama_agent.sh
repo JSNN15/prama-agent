@@ -1567,9 +1567,11 @@ assert_eq "…on the merged code" "one" "${dur[3]}"
 assert_eq "…with the files worktrees get copied (PRAMA_WORKTREE_COPY_FILES)" "SECRET=1" "${dur[4]:-}"
 assert_contains "A failed merge is on record" "tests failed on a merge" "$(tail -n 1 "$STATE/bus/events.jsonl")"
 mkdir -p "$LWT/.integration/deps"; touch "$LWT/.integration/deps/x" "$LWT/.integration/stray.tmp"
-out=$(lwmerge "$LX" --test "[ ! -e stray.tmp ] && [ -e deps/x ]"); rc=$?
+out=$(PRAMA_AUDIT_SINK="file:$TMP_ROOT/merge-audit.jsonl" lwmerge "$LX" --test "[ ! -e stray.tmp ] && [ -e deps/x ]"); rc=$?
 assert_true "Between merges a stray file goes and what git ignores (dependencies) stays" "[ $rc -eq 0 ]"
 assert_eq "A merge that passes lands" "one" "$(cat "$LW/app.txt")"
+assert_eq "…and goes to the external audit log: mode, branch and the commit it made" "local prama/m/claude $(git -C "$LW" rev-parse HEAD) yes" \
+  "$(jq -r 'select(.event=="merge") | "\(.mode) \(.branch) \(.commit) \(.tested)"' "$TMP_ROOT/merge-audit.jsonl" 2>/dev/null)"
 assert_true "…as a merge commit of the branch" "git -C '$LW' log -1 --format=%s | grep -q 'Merge prama/m/claude'"
 assert_contains "…and the record says it was tested" "prama/m/claude → main (tested)" "$(grep '"event":"merged"' "$STATE/bus/events.jsonl" | tail -n 1)"
 echo a > "$LWT/prama-m-claude/a.txt"; gitc "$LWT/prama-m-claude" add a.txt; gitc "$LWT/prama-m-claude" commit -qm "x: a"
@@ -2305,6 +2307,46 @@ printf '{}\n' > "$EV/ahome/.claude/settings.json"
 assert_eq "…and information on a host the map does not call production" "info" \
   "$(HOME="$EV/ahome" PRAMA_STATE_HOME="$EV/state" PRAMA_ECOSYSTEM="$EV/map" PRAMA_HOST_ID=h9 XDG_CONFIG_HOME="$EV/cfg" "$BIN" audit --json | jq -r '.findings[] | select(.check=="peer machines") | .level')"
 
+# The external audit log (#28): append-only, off unless set, the host's word holds, nothing lost or reordered.
+AU="$TMP_ROOT/audit.jsonl"
+PRAMA_AUDIT_SINK="file:$AU" "$BIN" claude alpha --bg --name tp-aud >/dev/null 2>&1
+PRAMA_AUDIT_SINK="file:$AU" "$BIN" stop tp-aud >/dev/null 2>&1
+assert_eq "The audit log records an agent started and stopped" "agent_started tp-aud|agent_stopped tp-aud" \
+  "$(jq -r '"\(.event) \(.session)"' "$AU" 2>/dev/null | paste -sd'|')"
+nid=$(PRAMA_AUDIT_SINK="file:$AU" pv notice new --from backend --title "audit me" --contract db:main.orders 2>/dev/null | tail -n 1)
+PRAMA_AUDIT_SINK="file:$AU" pv notice ack "$nid" --app sync >/dev/null 2>&1
+PRAMA_AUDIT_SINK="file:$AU" pv notice close "$nid" >/dev/null 2>&1
+assert_eq "…and a notice created, acknowledged and closed" "notice_created backend|notice_acknowledged sync|notice_closed " \
+  "$(jq -r --arg n "$nid" 'select(.notice == $n) | "\(.event) \(.from // .app // "")"' "$AU" | paste -sd'|')"
+rm -f "$EV/map/notices/$nid.md"
+assert_eq "Without PRAMA_AUDIT_SINK nothing is logged, and audit says so" "info" "$(pv audit --json | jq -r '.findings[] | select(.check=="audit sink") | .level')"
+mkdir -p "$EV/curlbin"
+cat > "$EV/curlbin/curl" <<'EOF'
+#!/usr/bin/env bash
+cfg='' prev=''
+for a in "$@"; do [ "$prev" = -K ] && cfg=$a; prev=$a; done
+printf '%s\n' "$*" >> "$CURL_LOG.argv"
+[ -e "$CURL_FAIL" ] && exit 7
+printf '%s %s\n' "$(sed -n 's/^url = "\(.*\)"$/\1/p' "$cfg")" "$(cat)" >> "$CURL_LOG"
+EOF
+chmod +x "$EV/curlbin/curl"
+hk() { PATH="$EV/curlbin:$PATH" CURL_LOG="$EV/curl.log" CURL_FAIL="$EV/curl.fail" PRAMA_AUDIT_SINK="https://logs.example/hook?token=SeCrEt42" "$@"; }
+hsink() { hk bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; prama_init >/dev/null 2>&1; audit_sink probe n "$1"' _ "$1"; }
+touch "$EV/curl.fail"; hsink 1; hsink 2
+assert_eq "A webhook that does not answer: the events wait in a private spool" "2 600" \
+  "$(grep -c . "$STATE/audit-sink.spool.jsonl") $(stat -c %a "$STATE/audit-sink.spool.jsonl")"
+assert_eq "…and audit warns that they are not delivered" "warn" "$(hk "$BIN" audit --json | jq -r '.findings[] | select(.check=="audit sink") | .level')"
+rm -f "$EV/curl.fail"; hsink 3
+assert_eq "…then go first, in order, once it answers" "1 2 3" "$(grep -o '"n":"[0-9]"' "$EV/curl.log" | cut -d'"' -f4 | paste -sd' ')"
+assert_true "…and the spool is gone" "[ ! -s '$STATE/audit-sink.spool.jsonl' ]"
+assert_true "The webhook URL (it can hold a token) never reaches a command line" "! grep -q SeCrEt42 '$EV/curl.log.argv' && grep -q 'logs.example/hook?token=SeCrEt42' '$EV/curl.log'"
+assert_not_contains "…nor the audit report" "SeCrEt42" "$(hk "$BIN" audit 2>&1)"
+assert_eq "A sink that is not file:/ or https:// is a warning, not a silent loss" "warn" \
+  "$(PRAMA_AUDIT_SINK="http://plain.example/x" pv audit --json | jq -r '.findings[] | select(.check=="audit sink") | .level')"
+mkdir -p "$TMP_ROOT/sysaud"; printf 'PRAMA_AUDIT_SINK="file:%s/host-audit.jsonl"\n' "$TMP_ROOT" > "$TMP_ROOT/sysaud/config.env"
+out=$(PRAMA_SYSTEM_CONFIG_DIR="$TMP_ROOT/sysaud" bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; PRAMA_AUDIT_SINK=file:/tmp/mine; _host_policy 1; [ -n "$HOST_AUDIT_SINK" ] && PRAMA_AUDIT_SINK=$HOST_AUDIT_SINK; echo "$PRAMA_AUDIT_SINK"')
+assert_eq "The host's PRAMA_AUDIT_SINK holds over the user's" "file:$TMP_ROOT/host-audit.jsonl" "$out"
+rm -rf "$TMP_ROOT/sysaud"
 # The map next to an organisation's existing inventory (#27): compared, never copied; imported only on ask.
 cat > "$EV/inv.json" <<EOF
 {"services": {"backend": {"server": "h1", "dir": "$EV/app-moved", "env": "Production"},

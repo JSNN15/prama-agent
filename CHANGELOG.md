@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.4.0] - 2026-12-14
+
+### Added
+- **An external audit log (`PRAMA_AUDIT_SINK`)**, off by default, for environments where every
+  intervention must be logged: agents started and stopped, merges (mode, branch, base, commit, tested or
+  pull request) and notices created, acknowledged and closed, one JSON line each. `file:/path` appends to
+  a file (flock), and `https://…` POSTs each line. The URL never reaches a command line.
+  - An event that cannot be delivered waits in a private spool and goes first next time, in order.
+  - An administrator can fix it in the host policy, where it holds over users' files.
+  - `audit` reports where events go, warns while some wait or the sink is not valid, and lists a webhook
+    under `network`.
+
 ## [7.3.0] - 2026-12-14
 
 ### Added

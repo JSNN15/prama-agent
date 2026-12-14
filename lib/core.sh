@@ -95,7 +95,7 @@ ensure_private_dir() {
 
 # The host's config, fixed before any config file runs (a sourced file could change CONFIG_FILES).
 [ -v _PRAMA_HOST_CFG ] || declare -gr _PRAMA_HOST_CFG=${PRAMA_SYSTEM_CONFIG_DIR:+$PRAMA_SYSTEM_CONFIG_DIR/config.env}
-HOST_ALLOW_YOLO='' HOST_PROFILES='' HOST_LAUNCH=''
+HOST_ALLOW_YOLO='' HOST_PROFILES='' HOST_LAUNCH='' HOST_AUDIT_SINK='' HOST_AUDIT_SINK_BAD=''
 
 # _cfg_plain <file> <KEY> → the value of the last line that sets KEY, read as data (never run).
 # Returns 0 for a plain line (KEY=word, KEY="text", KEY='text', export KEY=…, a trailing comment),
@@ -122,7 +122,7 @@ _cfg_plain() {
 # one, not none; so is a key the host set in a way prama cannot read as data.
 _host_policy() {
   local f=$_PRAMA_HOST_CFG v rc
-  HOST_ALLOW_YOLO='' HOST_PROFILES='' HOST_LAUNCH=''
+  HOST_ALLOW_YOLO='' HOST_PROFILES='' HOST_LAUNCH='' HOST_AUDIT_SINK='' HOST_AUDIT_SINK_BAD=''
   [ -n "$f" ] && [ -f "$f" ] || return 0
   if (( ! $1 )); then
     HOST_ALLOW_YOLO=0 HOST_PROFILES=default
@@ -152,6 +152,15 @@ _host_policy() {
     warn "$(_t '%s sets %s in a way prama cannot read as a plain line: it applies at its strictest.' "$f" PRAMA_LAUNCH)"
   elif (( rc == 0 )); then
     case ${v,,} in 0|no|false|off) HOST_LAUNCH=0 ;; esac
+  fi
+  # PRAMA_AUDIT_SINK set by the host: where every intervention is logged, whatever users set. A line prama
+  # cannot read is reported by audit (the log would be lost), not guessed at.
+  v=$(_cfg_plain "$f" PRAMA_AUDIT_SINK); rc=$?
+  if (( rc == 2 )); then
+    HOST_AUDIT_SINK_BAD=1
+    warn "$(_t '%s sets %s in a way prama cannot read as a plain line: it is not used (prama-agent audit warns).' "$f" PRAMA_AUDIT_SINK)"
+  elif (( rc == 0 )) && [ -n "$v" ]; then
+    HOST_AUDIT_SINK=$v
   fi
   return 0
 }
@@ -205,6 +214,7 @@ prama_load_config() {
   [ -n "$HOST_ALLOW_YOLO" ] && PRAMA_ALLOW_YOLO=0
   [ -n "$HOST_PROFILES" ] && PRAMA_PROFILES=$HOST_PROFILES
   [ -n "$HOST_LAUNCH" ] && PRAMA_LAUNCH=0
+  [ -n "$HOST_AUDIT_SINK" ] && PRAMA_AUDIT_SINK=$HOST_AUDIT_SINK
   # Re-derive paths in case config.env overrode their inputs.
   PRAMA_BUS_DIR="${PRAMA_BUS_DIR:-$PRAMA_STATE_HOME/bus}"
   PRAMA_TMUX_CONF="${PRAMA_TMUX_CONF:-$PRAMA_STATE_HOME/tmux.conf}"
@@ -1176,6 +1186,83 @@ bus_event() {
     } 9>>"$f"
     (( wrote )) && break
   done
+  case $ev in started|stopped) audit_sink "agent_$ev" session "$to" by "$from" detail "$text" ;; esac
+  return 0
+}
+
+# ── External audit log (PRAMA_AUDIT_SINK; docs/GUIDE.md, "An external audit log") ──
+# Off unless set. One JSON line per intervention (agent started or stopped, merge, notice created,
+# acknowledged or closed), appended to file:/path or POSTed to an https:// URL. A line that cannot be
+# delivered waits in a private spool and goes first next time, so the log keeps its order. The URL never
+# reaches a command line (it can carry a token): curl reads it from a config on a file descriptor.
+audit_sink_target() {
+  local s=${PRAMA_AUDIT_SINK:-}
+  case $s in
+    '') return 1 ;;
+    file:/*) printf 'file %s' "${s#file:}" ;;
+    https://*) [[ "$s" =~ [[:space:]\"\\] ]] && return 2; printf 'https %s' "$s" ;;
+    *) return 2 ;;
+  esac
+}
+
+# The sink as it can be shown: a file's path, or a URL's scheme and host only.
+audit_sink_display() {
+  local s=${PRAMA_AUDIT_SINK:-}
+  case $s in https://*) s=${s#https://}; s=${s%%[/?#]*}; s=${s##*@}; printf 'https://%s/…' "$s" ;; *) printf '%s' "$s" ;; esac
+}
+
+audit_sink_spool() { printf '%s' "$PRAMA_STATE_HOME/audit-sink.spool.jsonl"; }
+
+_audit_sink_put() {
+  local kind=$1 where=$2 line=$3
+  case $kind in
+    file)
+      [[ "$where" == /* ]] || return 1
+      ( umask 077; { command -v flock >/dev/null 2>&1 && flock -w 5 9; printf '%s\n' "$line" >&9; } 9>>"$where" ) 2>/dev/null ;;
+    https)
+      command -v curl >/dev/null 2>&1 || return 1
+      printf '%s' "$line" | curl -fsS -o /dev/null --max-time "${PRAMA_AUDIT_SINK_TIMEOUT:-5}" -X POST \
+        -H 'Content-Type: application/json' --data-binary @- -K <(printf 'url = "%s"\n' "$where") 2>/dev/null ;;
+    *) return 1 ;;
+  esac
+}
+
+# audit_sink <event> [key value]… — never fails its caller.
+audit_sink() {
+  local t kind where ev=$1 line sp k v RT i=0 host
+  t=$(audit_sink_target) || return 0
+  kind=${t%% *} where=${t#* }
+  shift
+  host=${PRAMA_HOST_ID:-$(hostname -s 2>/dev/null || uname -n)}
+  local -a args=(--arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg event "$ev" --arg host "$host" --arg user "$(id -un 2>/dev/null)" --arg prama "${VERSION:-}")
+  local filter='{ts:$ts, event:$event, host:$host, user:$user, prama:$prama'
+  while (( $# >= 2 )); do
+    k=$1 v=$2; shift 2
+    [[ "$k" =~ ^[a-z_]+$ ]] || continue
+    redact_into "$v"
+    args+=(--arg "v$i" "$RT"); filter+=", $k:\$v$i"; i=$((i + 1))
+  done
+  line=$(jq -nc "${args[@]}" "$filter}" 2>/dev/null) || return 0
+  sp=$(audit_sink_spool)
+  (
+    umask 077
+    exec 8>>"$sp.lock" 2>/dev/null || exit 0
+    command -v flock >/dev/null 2>&1 && flock -w 10 8
+    # What waited goes first; whatever still cannot go waits again, with this line after it.
+    if [ -s "$sp" ]; then
+      local rest="$sp.$$" l sent=1
+      : > "$rest"
+      while IFS= read -r l; do
+        if (( sent )) && _audit_sink_put "$kind" "$where" "$l"; then continue; fi
+        sent=0; printf '%s\n' "$l" >> "$rest"
+      done < "$sp"
+      mv -f "$rest" "$sp"
+      (( sent )) || { printf '%s\n' "$line" >> "$sp"; exit 0; }
+      rm -f "$sp"
+    fi
+    _audit_sink_put "$kind" "$where" "$line" || printf '%s\n' "$line" >> "$sp"
+  ) 2>/dev/null
+  return 0
 }
 
 # ── Process telemetry (one ps snapshot shared by every helper) ──────────────

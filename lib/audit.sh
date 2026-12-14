@@ -114,6 +114,26 @@ subcmd_audit() {
     || _audit_add info policy "remote control" "off by default"
   if telegram_enabled; then _audit_add warn policy "telegram" "the Telegram bridge is on: summaries$( (( ${PRAMA_TG_SCREENS:-1} )) && printf ' and screen captures') leave this host"
   else _audit_add ok policy "telegram" "off"; fi
+  # The external audit log: where interventions go, and whether they get there.
+  local st sp nsp=0 tgt
+  tgt=$(audit_sink_display)
+  if [ -n "${HOST_AUDIT_SINK_BAD:-}" ]; then
+    _audit_add warn policy "audit sink" "the host policy sets PRAMA_AUDIT_SINK in a way prama cannot read as a plain line: interventions are not logged"
+  elif st=$(audit_sink_target); then
+    sp=$(audit_sink_spool); [ -s "$sp" ] && nsp=$(grep -c . "$sp")
+    if (( nsp )); then
+      _audit_add warn policy "audit sink" "$nsp events not delivered to $tgt yet: they wait in $sp and go first next time"
+    elif [ "${st%% *}" = file ] && { [ -e "${st#* }" ] && [ ! -w "${st#* }" ] || { [ ! -e "${st#* }" ] && [ ! -w "$(dirname "${st#* }")" ]; }; }; then
+      _audit_add warn policy "audit sink" "$tgt cannot be written by $(id -un): events wait in $sp"
+    else
+      _audit_add ok policy "audit sink" "agents started and stopped, merges and notices go to $tgt, append-only$( [ -n "${HOST_AUDIT_SINK:-}" ] && printf ' (host policy)')"
+    fi
+  elif [ -n "${PRAMA_AUDIT_SINK:-}" ]; then
+    _audit_add warn policy "audit sink" "PRAMA_AUDIT_SINK must be file:/absolute/path or https://… (no spaces or quotes): nothing is logged"
+  else
+    _audit_add info policy "audit sink" "no external audit log (PRAMA_AUDIT_SINK=file:/path or https://…; off by default)"
+  fi
+
   # Files copied into every worktree, and into the tree where merges are tested: a secret there is one more
   # copy in each agent's branch.
   local wf secrets=''
@@ -182,6 +202,10 @@ subcmd_audit() {
   telegram_enabled && net="api.telegram.org (Telegram bridge)"
   local mapnet=''
   d=$(eco_dir 2>/dev/null) && mapnet="; the map's git remote on prama-agent eco sync"
+  if st=$(audit_sink_target) && [ "${st%% *}" = https ]; then
+    [ "$net" = "none on its own" ] && net=''
+    net+="${net:+; }$(audit_sink_display) for each logged event (PRAMA_AUDIT_SINK)"
+  fi
   _audit_add info network "prama" "$net; github.com only on prama-agent update; ssh to PRAMA_HOSTS when prama-agent inbox runs (yours, or an agent's through /prama:inbox)$mapnet"
 
   if (( json )); then

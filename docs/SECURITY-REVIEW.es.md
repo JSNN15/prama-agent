@@ -40,6 +40,7 @@ Todo queda en la carpeta personal de la persona, en directorios 0700 y archivos 
 | `~/.local/state/prama-agent/` | El registro de sesiones; los archivos de salud y cuota; el registro de mensajes entre los agentes de prama (redactado y rotado a los 20 MB); los planes y la memoria de los equipos |
 | `~/.local/state/prama-agent/sessions/` | Por cada sesión de Claude Code: su carpeta, aplicación y estado, un extracto de una línea del último mensaje y de la última respuesta (con los secretos redactados) y el id de su sesión de Remote Control. El primer `inbox` que corre dos días después del cierre de la sesión lo borra |
 | `~/.config/prama-agent/` | La configuración. Se rechazan los archivos que otros pueden escribir |
+| `~/.local/state/prama-agent/audit-sink.spool.jsonl` | Solo con `PRAMA_AUDIT_SINK`: los eventos de la bitácora aún no entregados, que salen primero la próxima vez |
 | El mapa del ecosistema | Una carpeta que elige la persona, dentro de un repositorio git: archivos de aplicaciones, servidores y avisos escritos por personas y agentes. **No debe contener secretos**, y el relevamiento no los recolecta |
 
 prama no guarda credenciales propias. La sesión de Claude Code la guarda Claude Code, y las llaves de SSH y
@@ -54,6 +55,7 @@ git quedan donde ya estaban.
 | `api.telegram.org` | Solo si el puente con Telegram está activo |
 | SSH a los servidores de `PRAMA_HOSTS` | Solo cuando corre `prama-agent inbox`, ya sea que lo ejecute la persona o un agente mediante `/prama:inbox`, con la configuración y las llaves de SSH de la persona. Del otro lado se ejecuta un único comando de solo lectura, que `authorized_keys` puede imponer (`restrict,command=…`) |
 | El remote git del mapa del ecosistema | Con `prama-agent eco sync` (por ejemplo desde una línea de cron) y cuando alguien sube cambios al mapa |
+| La URL de la bitácora externa | Solo si `PRAMA_AUDIT_SINK` es una URL `https://`: un POST por cada evento registrado (agentes lanzados y detenidos, merges, avisos) |
 
 El tráfico de Claude Code es de Claude Code: las consultas al modelo, Remote Control y los mensajes entre
 las sesiones de la persona. Lo regulan la configuración de Claude Code y los managed settings de la

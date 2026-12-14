@@ -609,6 +609,7 @@ subcmd_notice() {
         printf -- '---\n\n%s\n' "${body:-What changed, what each consumer must do, and by when.}"
       } > "$f" || die "$(_t 'Could not write %s' "$f")"
       ok "$(_t 'Notice %s for %s: %s' "$id" "$affects" "$f")"
+      audit_sink notice_created notice "$id" from "$from" title "${title//[$'\n\r']/ }" affects "$affects" contract "${contract//[$'\n\r']/ }" map "$d"
       info_msg "$(_t 'Commit it to the map (a pull request on a production map), then tell the live sessions of: %s' "$affects")"
       printf '%s\n' "$id" ;;
     list|ls)
@@ -656,11 +657,13 @@ subcmd_notice() {
       local all_acked=1
       while IFS= read -r x; do _eco_in_list "$acks" "$x" || all_acked=0; done < <(_eco_list "${ECO_NOTE[$id.affects]:-}")
       ok "$(_t '%s acknowledged %s.' "$app" "$id")"
+      audit_sink notice_acknowledged notice "$id" app "$app" map "$d"
       (( all_acked )) && info_msg "$(_t 'Every affected application has acknowledged it: close it with prama-agent notice close %s once the old shape is gone.' "$id")" ;;
     close|done)
       _notice_id "${1:-}"
       _notice_set "$d/notices/$1.md" status "done"
-      ok "$(_t 'Notice %s closed.' "$1")" ;;
+      ok "$(_t 'Notice %s closed.' "$1")"
+      audit_sink notice_closed notice "$1" map "$d" ;;
     *) die "$(_t 'Usage: prama-agent notice new|list|show|ack|close')" ;;
   esac
 }
