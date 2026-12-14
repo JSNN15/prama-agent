@@ -184,7 +184,8 @@ approval: Claude Code does not count it as consent, and the skills say so too.
 
 - **`prama-agent survey [--json] [--roots "/opt /srv"]`** reads this host without changing it:
   - repositories, with their remote, branch, uncommitted files, stack and docs;
-  - services and timers outside the operating system's own, cron entries and containers;
+  - services and timers outside the operating system's own, cron entries and containers, with their bind
+    mounts (only where each comes from and where it goes);
   - listening ports, with hints for databases and queues;
   - nginx, Apache and Caddy sites, and the tools installed;
   - the privileges of the user it runs as.
@@ -196,6 +197,9 @@ approval: Claude Code does not count it as consent, and the skills say so too.
   - the user's privileged groups;
   - the host policy, yolo, providers, merges, Remote Control and Telegram;
   - the files copied into worktrees: none by default, and a warning when they hold secrets (`.env`, keys);
+  - zones, and their worktrees, inside a running container's bind mount: a warning, since a merge there
+    is a deploy (`zones add` says so too, and `eco check --survey` flags a production application served
+    that way with no `deploy:`);
   - Claude Code's default mode and whether `isolatePeerMachines` is on (a warning on a host the map calls
     production: a `hosts/<id>.md` or an application there with `tier: production`);
   - the plugin, the private state, and the map's repository;

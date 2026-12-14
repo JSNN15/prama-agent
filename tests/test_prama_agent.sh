@@ -2305,6 +2305,35 @@ printf '{}\n' > "$EV/ahome/.claude/settings.json"
 assert_eq "…and information on a host the map does not call production" "info" \
   "$(HOME="$EV/ahome" PRAMA_STATE_HOME="$EV/state" PRAMA_ECOSYSTEM="$EV/map" PRAMA_HOST_ID=h9 XDG_CONFIG_HOME="$EV/cfg" "$BIN" audit --json | jq -r '.findings[] | select(.check=="peer machines") | .level')"
 
+# Zones and worktrees a running container serves (#26): a fake docker with one container and one bind mount.
+mkdir -p "$EV/dockbin"
+cat > "$EV/dockbin/docker" <<'EOF'
+#!/usr/bin/env bash
+case $1 in
+  ps) if [ "${2:-}" = -q ]; then echo c0ffee; else printf 'web\tnginx:1\tUp 2 hours\t0.0.0.0:80->80/tcp\n'; fi ;;
+  inspect) printf '/web\t%s\t/usr/share/nginx/html\ttrue\n' "$MOCK_MOUNT_SRC" ;;
+esac
+EOF
+chmod +x "$EV/dockbin/docker"
+dk() { PATH="$EV/dockbin:$PATH" MOCK_MOUNT_SRC="$1" pv "${@:2}"; }
+out=$(dk "$EV/app" survey --json --roots "$EV/app" --depth 1)
+assert_eq "survey lists the bind mounts of running containers (where from, where to)" "$EV/app → /usr/share/nginx/html" \
+  "$(jq -r '.containers[] | select(.name=="web") | .mounts[0] | "\(.source) → \(.destination)"' <<< "$out")"
+printf '%s\n' "$out" > "$EV/msurvey.json"
+assert_contains "eco check --survey: a production app served from its folder by a container, with no deploy:" \
+  "is mounted in container web" "$(pv eco check --survey "$EV/msurvey.json" 2>&1)"
+out=$(dk "$EV/app" zones add mz "$EV/app" 2>&1)
+assert_contains "zones add warns that a zone a container serves from turns merges into deploys" "montada en el contenedor web" "$out"
+out=$(dk "$EV/app/" audit --json)
+assert_eq "audit: a zone inside a container's bind mount is a warning" "warn" "$(jq -r '.findings[] | select(.check=="mounted zone") | .level' <<< "$out")"
+assert_eq "…information on a context-only host (prama merges nothing there)" "info" \
+  "$(PRAMA_LAUNCH=0 dk "$EV" audit --json | jq -r '.findings[] | select(.check=="mounted zone") | .level')"
+out=$(dk "$EV/.prama-worktrees" audit --json)
+assert_eq "…and so are its worktrees inside one" "warn" "$(jq -r '.findings[] | select(.check=="mounted worktrees") | .level' <<< "$out")"
+out=$(dk /srv/elsewhere audit --json)
+assert_eq "…and ok when no zone or worktree is mounted" "ok" "$(jq -r '.findings[] | select(.check=="mounts") | .level' <<< "$out")"
+pv zones remove mz >/dev/null 2>&1
+
 section "Hygiene"
 if grep -rIiE "BEGIN (RSA |OPENSSH )?PRIVATE KEY|ghp_[A-Za-z0-9]{20}|sk-[a]nt-[A-Za-z0-9]{10}" "$REPO_DIR/bin" "$REPO_DIR/lib" "$REPO_DIR/config" "$REPO_DIR/README.md" >/dev/null 2>&1; then
   fail "No hardcoded credentials in the repository"

@@ -190,7 +190,8 @@ Claude Code no lo cuenta como consentimiento, y las skills lo dicen.
 
 - **`prama-agent survey [--json] [--roots "/opt /srv"]`** lee el servidor sin cambiar nada:
   - repositorios, con su remote, rama, archivos sin commit, stack y documentación;
-  - servicios y timers que no son del sistema, crons y contenedores;
+  - servicios y timers que no son del sistema, crons y contenedores, con sus bind-mounts (solo de dónde
+    viene y a dónde va cada uno);
   - puertos abiertos, con pistas de bases de datos y colas;
   - sitios de nginx, Apache y Caddy, y las herramientas instaladas;
   - los privilegios del usuario que lo corre.
@@ -203,6 +204,9 @@ Claude Code no lo cuenta como consentimiento, y las skills lo dicen.
   - la política del servidor, yolo, proveedores, merges, Remote Control y Telegram;
   - los archivos que se copian a los worktrees: ninguno por defecto, y una advertencia si guardan secretos
     (`.env`, llaves);
+  - las zonas, y sus worktrees, dentro del bind-mount de un contenedor en ejecución: una advertencia,
+    porque un merge ahí es un despliegue (`zones add` también lo avisa, y `eco check --survey` marca una
+    aplicación de producción servida así sin `deploy:`);
   - el modo por defecto de Claude Code, y si `isolatePeerMachines` está activo (una advertencia en un
     servidor que el mapa llama de producción: un `hosts/<id>.md` o una aplicación allí con `tier: production`);
   - el plugin, el estado privado y el repositorio del mapa;

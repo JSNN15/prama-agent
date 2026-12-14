@@ -344,6 +344,11 @@ _eco_check() {
       [ "$h" = "$here" ] || _eco_in_list "${ECO_HOST[$h.aliases]:-}" "$here" || continue
       x=${ECO_APP[$id.path]:-}
       [ -n "$x" ] && [ -z "${found[${x%/}]:-}" ] && _eco_add warn "$id" "the survey of $here finds no repository at $x"
+      # A production application served from its own folder by a container: deploying is changing that folder.
+      [ -n "$x" ] && [ "${ECO_APP[$id.tier]:-}" = production ] && [ -z "${ECO_APP[$id.deploy]:-}" ] || continue
+      c=$(jq -r --arg p "${x%/}" '[.containers[]? | .name as $n | (.mounts // [])[] | (.source | rtrimstr("/")) as $s
+            | select($s == $p or ($p | startswith($s + "/")) or ($s | startswith($p + "/"))) | $n] | unique | join(", ")' "$survey")
+      [ -n "$c" ] && _eco_add warn "$id" "$x is mounted in container $c: a change there is a deploy, and the map says no deploy: (how it deploys)"
     done
     while IFS= read -r x; do
       local mapped=0

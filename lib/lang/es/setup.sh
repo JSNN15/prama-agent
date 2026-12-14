@@ -86,6 +86,7 @@ I18N+=(
   ['Usage: prama-agent setup [--check] [--profile work|context [--remote] [--zone <name>=<path>]…]']='Uso: prama-agent setup [--check] [--profile work|context [--remote] [--zone <nombre>=<ruta>]…]'
   ["%s has a profile block without its end line ('%s'): fix it, then apply the profile again."]="%s tiene un bloque de perfil sin su línea final ('%s'): corrígelo y aplica el perfil de nuevo."
   ['Context profile written to %s: prama launches no agents on this host']='Perfil de contexto escrito en %s: prama no lanza agentes en este servidor'
+  ["Zone '%s' is mounted in container %s at %s: a merge there is a deploy. Point the zone at a clone, or set PRAMA_MERGE_MODE=pr."]='La zona '\''%s'\'' está montada en el contenedor %s en %s: un merge ahí es un despliegue. Apunta la zona a un clon, o usa PRAMA_MERGE_MODE=pr.'
   ['The context profile launches no agents: it takes no zones.']='El perfil de contexto no lanza agentes: no recibe zonas.'
   ['Context only (PRAMA_LAUNCH=0): prama launches no agents on this host.']='Solo contexto (PRAMA_LAUNCH=0): prama no lanza agentes en este servidor.'
   ['the plugin in every Claude Code session']='el plugin en cada sesión de Claude Code'

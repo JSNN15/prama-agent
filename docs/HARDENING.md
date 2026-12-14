@@ -33,7 +33,8 @@ Real isolation comes from the operating system: a dedicated user, a container or
    without access to credentials it does not need (`~/.pgpass`, secrets folders, cloud keys). A VM is
    better still.
 2. **Zones that point to clones**, never to folders mounted into running services. With hot reload, a
-   local merge into such a folder is an instant deploy.
+   local merge into such a folder is an instant deploy. `zones add` and `audit` check the zones and
+   their worktrees against the bind mounts of the running containers (docker, podman) and warn.
 3. **Pull requests instead of local merges**: `PRAMA_MERGE_MODE=pr` makes `worktree merge` push the
    branch and open a pull request against the team's base (it needs `gh`, signed in), so your CI and
    your review decide. The zone's checkout is never written.

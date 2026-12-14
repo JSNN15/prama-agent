@@ -36,7 +36,9 @@ El aislamiento real lo da el sistema operativo: un usuario dedicado, un contened
    sin acceso a credenciales que no necesita (`~/.pgpass`, carpetas de secretos, claves de la nube).
    Mejor aún, una VM.
 2. **Zonas que apunten a clones**, nunca a carpetas montadas en servicios que están corriendo. Con
-   recarga en caliente, un merge local en esa carpeta es un deploy instantáneo.
+   recarga en caliente, un merge local en esa carpeta es un deploy instantáneo. `zones add` y `audit`
+   cruzan las zonas y sus worktrees con los bind-mounts de los contenedores en ejecución (docker, podman)
+   y lo advierten.
 3. **Pull requests en vez de merges locales**: con `PRAMA_MERGE_MODE=pr`, `worktree merge` sube la rama
    y abre un pull request contra la base del equipo (necesita `gh`, con sesión iniciada), y deciden tu CI
    y tu revisión. La copia de la zona nunca se escribe.
