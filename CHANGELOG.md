@@ -15,6 +15,16 @@ All notable changes to this project are documented here. The format follows
   [--dry-run]` starts the map from it: one `apps/` or `hosts/` file for each entry the map lacks, never
   touching one that exists, skipping ids that are not safe file names, every value on one line.
 
+## [7.2.0] - 2026-12-14
+
+### Added
+- **Zones a container serves from.** `survey` lists the bind mounts of running containers (docker,
+  podman: only where each comes from and where it goes, never the container's environment). `audit`
+  crosses zones and their worktrees with them and warns ("zone X is mounted in container Y: a merge there
+  is a deploy"; information on a context-only host). `zones add` warns when the folder is mounted.
+  `eco check --survey` warns about a production application whose folder a container mounts and whose map
+  entry has no `deploy:`.
+
 ## [7.1.0] - 2026-12-13
 
 Feedback from adopting v7.0.0 on a production host: secrets stay out of agents' branches, a host can be
