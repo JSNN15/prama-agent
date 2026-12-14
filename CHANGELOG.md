@@ -38,6 +38,8 @@ context only, and production applications without CI get the deploy path they re
     when none are copied;
   - `isolatePeerMachines` off is a warning on a host the map calls production (its `hosts/<id>.md`, or an
     application there with `tier: production`), in line with item 7 of SECURITY-REVIEW's checklist.
+- **Releases are cut by the merge.** A merge to `main` that changes `VERSION` tags that commit and
+  publishes the release (tarball, `SHA256SUMS`, build provenance) in the same run; no one pushes the tag.
 
 ## [7.0.0] - 2026-12-13
 

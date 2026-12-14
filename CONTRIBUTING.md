@@ -36,8 +36,9 @@ make test-matrix   # the CI matrix in local containers (needs Docker): tmux 3.2a
 - Behaviour that depends on the tmux version is gated in code and in tests (see `tmux_33` in the suite);
   CI must stay green on every image of the matrix.
 - Workflow actions are pinned by commit SHA (Dependabot updates them); keep it that way in new workflows.
-- Releases: bump `VERSION` in `bin/prama-agent`, add the `CHANGELOG.md` section, tag `vX.Y.Z`; the
-  release workflow publishes the notes.
+- Releases: bump `VERSION` in `bin/prama-agent` and add the `CHANGELOG.md` section in the pull request.
+  When it merges, the release workflow tags the merge commit `vX.Y.Z` and publishes the release with
+  those notes.
 - Keep comments in English. User-facing text goes through `_t 'English text %s' "$arg"` (or `_tv var
   …` on hot paths), with the Spanish translation in `lib/lang/es/<module>.sh` (Python: `_("…")` and
   `lib/lang/es/telegram_bot.json`). The msgid is a one-line literal with printf placeholders; never

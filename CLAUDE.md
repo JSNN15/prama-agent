@@ -42,8 +42,10 @@ The e2e suite builds its own tmux socket (`prama-test-$$`), `HOME`, state dir an
 
 - `main` is protected: branch → PR → green checks (Lint, Test ×3 images, CodeQL) → squash merge.
   CodeQL can open review threads that block the merge until resolved.
-- Release: bump `VERSION` in `bin/prama-agent` and add the `CHANGELOG.md` section in the PR; after the
-  merge, confirm `main` has the new VERSION, then push tag `vX.Y.Z` (the release workflow publishes).
+- Release: bump `VERSION` in `bin/prama-agent` and add the `CHANGELOG.md` section in the PR. The merge to
+  `main` is the release: `release.yml` sees the new VERSION, tags that commit `vX.Y.Z` and publishes the
+  release (tarball, `SHA256SUMS`, provenance). Nobody pushes the tag; a VERSION without its CHANGELOG
+  section fails the run before any tag. Pushing a matching tag by hand still works.
 - Every bug fix ships with a regression test (`tests/test_prama_agent.sh`, or
   `tests/test_telegram_bot.py` for the bot). Gate tmux-version-dependent behaviour (see `tmux_33`).
 - New behaviour is documented in **both** `docs/GUIDE.md` and `docs/GUIDE.es.md` (README.md /
