@@ -7,7 +7,7 @@ name: Release
 on:
   push:
     branches: [main]
-    paths: ["bin/prama-agent"]
+    paths: ["bin/prama-agent", ".github/workflows/release.yml"]   # VERSION lives in bin/prama-agent
     tags: ["v*.*.*"]
   workflow_dispatch:
 
