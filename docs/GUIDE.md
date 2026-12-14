@@ -121,6 +121,8 @@ prama-agent eco show [app]                   # applications, tier, host, who use
 prama-agent eco where                        # this folder's application
 prama-agent eco consumers backend db:main.orders
 prama-agent eco check [--survey file.json]   # consistency, and drift against a host survey
+prama-agent eco check --against inventory.yaml   # compare with an inventory you already have (writes nothing)
+prama-agent eco import inventory.yaml [--dry-run] # start the map from it: only the entries it lacks
 prama-agent eco sync                         # git pull --ff-only (a cron line keeps each host up to date)
 ```
 
@@ -147,6 +149,15 @@ A fact goes in the map once. Project READMEs link to it instead of repeating it:
 documentation on several hosts from drifting. **Treat the map as code.** Every session reads it, so
 production maps change through pull requests. Only short front-matter fields and notice titles reach a
 session's context, framed as data and without control characters.
+
+**An inventory you already have.** A service manifest or a server list keeps its place: `eco check
+--against <file>` compares it with the map and lists what one has and the other lacks, and where host,
+path or tier disagree, without writing anything. It reads JSON, or YAML with python3's PyYAML or `yq`, in
+these shapes: `apps`, `services` or `applications`, and `hosts` or `servers`, each a list or a mapping
+keyed by id; or a bare list of applications. Fields are `id` (or `name`, or the key), `host` (or
+`server`), `path` (or `dir`), `tier` (or `env`), and the map's own names. `eco import <file>` starts a map
+from it: one file for each entry the map lacks, never one that exists, ids that are not safe file names
+skipped, values on one line. Review the files and commit them by pull request.
 
 ### Change notices
 
@@ -184,7 +195,8 @@ approval: Claude Code does not count it as consent, and the skills say so too.
 
 - **`prama-agent survey [--json] [--roots "/opt /srv"]`** reads this host without changing it:
   - repositories, with their remote, branch, uncommitted files, stack and docs;
-  - services and timers outside the operating system's own, cron entries and containers;
+  - services and timers outside the operating system's own, cron entries and containers, with their bind
+    mounts (only where each comes from and where it goes);
   - listening ports, with hints for databases and queues;
   - nginx, Apache and Caddy sites, and the tools installed;
   - the privileges of the user it runs as.
@@ -196,6 +208,9 @@ approval: Claude Code does not count it as consent, and the skills say so too.
   - the user's privileged groups;
   - the host policy, yolo, providers, merges, Remote Control and Telegram;
   - the files copied into worktrees: none by default, and a warning when they hold secrets (`.env`, keys);
+  - zones, and their worktrees, inside a running container's bind mount: a warning, since a merge there
+    is a deploy (`zones add` says so too, and `eco check --survey` flags a production application served
+    that way with no `deploy:`);
   - Claude Code's default mode and whether `isolatePeerMachines` is on (a warning on a host the map calls
     production: a `hosts/<id>.md` or an application there with `tier: production`);
   - the plugin, the private state, and the map's repository;

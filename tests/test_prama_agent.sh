@@ -2347,6 +2347,67 @@ mkdir -p "$TMP_ROOT/sysaud"; printf 'PRAMA_AUDIT_SINK="file:%s/host-audit.jsonl"
 out=$(PRAMA_SYSTEM_CONFIG_DIR="$TMP_ROOT/sysaud" bash -c 'source "'"$REPO_DIR"'/lib/core.sh"; PRAMA_AUDIT_SINK=file:/tmp/mine; _host_policy 1; [ -n "$HOST_AUDIT_SINK" ] && PRAMA_AUDIT_SINK=$HOST_AUDIT_SINK; echo "$PRAMA_AUDIT_SINK"')
 assert_eq "The host's PRAMA_AUDIT_SINK holds over the user's" "file:$TMP_ROOT/host-audit.jsonl" "$out"
 rm -rf "$TMP_ROOT/sysaud"
+# The map next to an organisation's existing inventory (#27): compared, never copied; imported only on ask.
+cat > "$EV/inv.json" <<EOF
+{"services": {"backend": {"server": "h1", "dir": "$EV/app-moved", "env": "Production"},
+              "portal": {"host": "h2", "path": "/srv/portal", "exposes": ["api:/v1/*", "db:main.users"]},
+              "../evil": {"host": "h1"}},
+ "servers": [{"name": "h1", "tier": "prototype"}, {"name": "h3", "role": "web\nINJECT: yes"}]}
+EOF
+before=$(cd "$EV/map" && find . -type f | sort | md5sum)
+out=$(pv eco check --against "$EV/inv.json" --json)
+assert_eq "eco check --against: what differs, what each side lacks" "path warn|portal info|h1 tier warn|h3 info|sync info" \
+  "$(jq -r '[(.findings[] | select(.where=="backend" and (.what|test("^path differs"))) | "path \(.level)"),
+            (.findings[] | select(.where=="portal" and (.what|test("not in the map"))) | "portal \(.level)"),
+            (.findings[] | select(.where=="host h1" and (.what|test("^tier differs"))) | "h1 tier \(.level)"),
+            (.findings[] | select(.where=="host h3") | "h3 \(.level)"),
+            (.findings[] | select(.where=="sync" and (.what|test("not in inv.json"))) | "sync \(.level)")] | join("|")' <<< "$out")"
+assert_eq "…and writes nothing" "$before" "$(cd "$EV/map" && find . -type f | sort | md5sum)"
+printf 'services:\n  portal: {host: h2, path: /srv/portal}\n' > "$EV/inv.yaml"
+if python3 -I -c 'import yaml' 2>/dev/null || command -v yq >/dev/null 2>&1; then
+  assert_contains "…YAML too" "portal: in inv.yaml, not in the map" "$(pv eco check --against "$EV/inv.yaml" 2>&1)"
+else
+  out=$(pv eco check --against "$EV/inv.yaml" 2>&1); rc=$?
+  assert_true "…YAML without PyYAML or yq: a clear refusal, not a wrong comparison" "[ $rc -ne 0 ] && [[ \"\$out\" == *PyYAML* ]]"
+fi
+out=$(pv eco import "$EV/inv.json" --dry-run 2>&1)
+assert_true "eco import --dry-run lists what it would add and writes nothing" \
+  "[[ \"\$out\" == *'apps/portal.md'* && \"\$out\" == *'hosts/h3.md'* ]] && [ ! -e '$EV/map/apps/portal.md' ]"
+cp "$EV/map/apps/backend.md" "$EV/backend.keep"
+out=$(pv eco import "$EV/inv.json" 2>&1)
+assert_true "eco import adds the entries the map lacks, never touching what is there" \
+  "grep -q '^exposes: api:/v1/\*, db:main.users$' '$EV/map/apps/portal.md' && cmp -s '$EV/map/apps/backend.md' '$EV/backend.keep'"
+assert_true "…skips ids that are not safe file names" "[ ! -e '$EV/evil.md' ] && [ ! -e '$EV/map/evil.md' ] && [[ \"\$out\" == *'../evil'* ]]"
+assert_true "…and a value cannot add lines to the front matter" "! grep -q '^INJECT' '$EV/map/hosts/h3.md' && grep -q '^role: web INJECT: yes$' '$EV/map/hosts/h3.md'"
+rm -f "$EV/map/apps/portal.md" "$EV/map/hosts/h3.md" "$EV/backend.keep"
+# Zones and worktrees a running container serves (#26): a fake docker with one container and one bind mount.
+mkdir -p "$EV/dockbin"
+cat > "$EV/dockbin/docker" <<'EOF'
+#!/usr/bin/env bash
+case $1 in
+  ps) if [ "${2:-}" = -q ]; then echo c0ffee; else printf 'web\tnginx:1\tUp 2 hours\t0.0.0.0:80->80/tcp\n'; fi ;;
+  inspect) printf '/web\t%s\t/usr/share/nginx/html\ttrue\n' "$MOCK_MOUNT_SRC" ;;
+esac
+EOF
+chmod +x "$EV/dockbin/docker"
+dk() { PATH="$EV/dockbin:$PATH" MOCK_MOUNT_SRC="$1" pv "${@:2}"; }
+out=$(dk "$EV/app" survey --json --roots "$EV/app" --depth 1)
+assert_eq "survey lists the bind mounts of running containers (where from, where to)" "$EV/app → /usr/share/nginx/html" \
+  "$(jq -r '.containers[] | select(.name=="web") | .mounts[0] | "\(.source) → \(.destination)"' <<< "$out")"
+printf '%s\n' "$out" > "$EV/msurvey.json"
+assert_contains "eco check --survey: a production app served from its folder by a container, with no deploy:" \
+  "is mounted in container web" "$(pv eco check --survey "$EV/msurvey.json" 2>&1)"
+out=$(dk "$EV/app" zones add mz "$EV/app" 2>&1)
+assert_contains "zones add warns that a zone a container serves from turns merges into deploys" "montada en el contenedor web" "$out"
+out=$(dk "$EV/app/" audit --json)
+assert_eq "audit: a zone inside a container's bind mount is a warning" "warn" "$(jq -r '.findings[] | select(.check=="mounted zone") | .level' <<< "$out")"
+assert_eq "…information on a context-only host (prama merges nothing there)" "info" \
+  "$(PRAMA_LAUNCH=0 dk "$EV" audit --json | jq -r '.findings[] | select(.check=="mounted zone") | .level')"
+out=$(dk "$EV/.prama-worktrees" audit --json)
+assert_eq "…and so are its worktrees inside one" "warn" "$(jq -r '.findings[] | select(.check=="mounted worktrees") | .level' <<< "$out")"
+out=$(dk /srv/elsewhere audit --json)
+assert_eq "…and ok when no zone or worktree is mounted" "ok" "$(jq -r '.findings[] | select(.check=="mounts") | .level' <<< "$out")"
+pv zones remove mz >/dev/null 2>&1
 
 section "Hygiene"
 if grep -rIiE "BEGIN (RSA |OPENSSH )?PRIVATE KEY|ghp_[A-Za-z0-9]{20}|sk-[a]nt-[A-Za-z0-9]{10}" "$REPO_DIR/bin" "$REPO_DIR/lib" "$REPO_DIR/config" "$REPO_DIR/README.md" >/dev/null 2>&1; then

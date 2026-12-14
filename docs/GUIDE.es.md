@@ -125,6 +125,8 @@ prama-agent eco show [app]                    # aplicaciones, nivel, servidor, q
 prama-agent eco where                         # la aplicación de esta carpeta
 prama-agent eco consumers backend db:main.orders
 prama-agent eco check [--survey archivo.json] # coherencia, y diferencias con un relevamiento
+prama-agent eco check --against inventario.yaml   # compara con un inventario que ya tienes (no escribe)
+prama-agent eco import inventario.yaml [--dry-run] # empieza el mapa desde él: solo lo que le falta
 prama-agent eco sync                          # git pull --ff-only (una línea de cron lo mantiene al día)
 ```
 
@@ -153,6 +155,16 @@ lo que evita que la documentación de varios servidores se contradiga. **Trata e
 todas las sesiones lo leen, así que en producción cambia por pull request. Al contexto de una sesión
 solo llegan campos cortos del encabezado y títulos de avisos, presentados como datos y sin caracteres
 de control.
+
+**Un inventario que ya tienes.** Un manifiesto de servicios o una lista de servidores se quedan donde
+están: `eco check --against <archivo>` los compara con el mapa y lista lo que uno tiene y el otro no, y
+dónde difieren host, ruta o nivel, sin escribir nada. Lee JSON, o YAML con PyYAML de python3 o `yq`, con
+estas formas: `apps`, `services` o `applications`, y `hosts` o `servers`, cada uno como lista o como mapa
+por id; o una lista de aplicaciones sin más. Los campos son `id` (o `name`, o la clave), `host` (o
+`server`), `path` (o `dir`), `tier` (o `env`) y los nombres propios del mapa. `eco import <archivo>`
+empieza un mapa desde él: un archivo por cada entrada que el mapa no tiene, nunca uno que existe, se
+omiten los ids que no son nombres de archivo seguros y cada valor queda en una línea. Revisa los archivos
+y haz commit por pull request.
 
 ### Avisos de cambio
 
@@ -190,7 +202,8 @@ Claude Code no lo cuenta como consentimiento, y las skills lo dicen.
 
 - **`prama-agent survey [--json] [--roots "/opt /srv"]`** lee el servidor sin cambiar nada:
   - repositorios, con su remote, rama, archivos sin commit, stack y documentación;
-  - servicios y timers que no son del sistema, crons y contenedores;
+  - servicios y timers que no son del sistema, crons y contenedores, con sus bind-mounts (solo de dónde
+    viene y a dónde va cada uno);
   - puertos abiertos, con pistas de bases de datos y colas;
   - sitios de nginx, Apache y Caddy, y las herramientas instaladas;
   - los privilegios del usuario que lo corre.
@@ -203,6 +216,9 @@ Claude Code no lo cuenta como consentimiento, y las skills lo dicen.
   - la política del servidor, yolo, proveedores, merges, Remote Control y Telegram;
   - los archivos que se copian a los worktrees: ninguno por defecto, y una advertencia si guardan secretos
     (`.env`, llaves);
+  - las zonas, y sus worktrees, dentro del bind-mount de un contenedor en ejecución: una advertencia,
+    porque un merge ahí es un despliegue (`zones add` también lo avisa, y `eco check --survey` marca una
+    aplicación de producción servida así sin `deploy:`);
   - el modo por defecto de Claude Code, y si `isolatePeerMachines` está activo (una advertencia en un
     servidor que el mapa llama de producción: un `hosts/<id>.md` o una aplicación allí con `tier: production`);
   - el plugin, el estado privado y el repositorio del mapa;

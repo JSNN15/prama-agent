@@ -103,7 +103,7 @@ _prama_lazy setup _config_set subcmd_login subcmd_setup subcmd_zones
 _prama_lazy prefs _theme_desc prefs_set_lang prefs_set_theme subcmd_lang subcmd_theme
 _prama_lazy sessions host_id inbox_rows sessions_dir subcmd_inbox subcmd_plugin plugin_installed
 _prama_lazy eco eco_dir eco_load eco_app_for_dir eco_context eco_consumers subcmd_eco subcmd_notice
-_prama_lazy survey subcmd_survey
+_prama_lazy survey subcmd_survey sv_bind_mounts sv_mounts_of
 _prama_lazy audit subcmd_audit
 _prama_lazy tui launch_fzf_cockpit tui_confirm tui_enter_screen tui_leave_screen tui_main tui_prompt tui_select_box
 

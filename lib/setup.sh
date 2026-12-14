@@ -102,6 +102,13 @@ _zones_add() {
   ( umask 077; printf '%s|%s|%s\n' "$name" "$dir" "${desc:-$(basename "$dir")}" >> "$f" )
   [ -d "$dir/.git" ] || warn "$(_t "'%s' is not a git repository: it works, but without worktrees (-w)." "$dir")"
   ok "$(_t "Zone '%s' → %s" "$name" "$dir")"
+  # A zone a running container serves from: a merge into it is a deploy (docs/HARDENING.md, point 2).
+  local hit c src dst
+  hit=$(sv_mounts_of "$dir" 2>/dev/null | head -n 1)
+  if [ -n "$hit" ]; then
+    IFS=$'\t' read -r c src dst <<< "$hit"
+    warn "$(_t "Zone '%s' is mounted in container %s at %s: a merge there is a deploy. Point the zone at a clone, or set PRAMA_MERGE_MODE=pr." "$name" "$c" "$dst")"
+  fi
   (( ZONES_DISCOVERED )) && info_msg "$(_t 'From now on the zones are the ones you register (before, they were discovered in: %s).' "$PRAMA_DISCOVER_ROOTS")"
   return 0
 }

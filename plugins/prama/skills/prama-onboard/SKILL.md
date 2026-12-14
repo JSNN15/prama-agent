@@ -41,7 +41,10 @@ prama-agent eco path
 2. Run the **prama-survey** skill. It reads this host and adds its applications and host file to the map.
 3. Read the existing documentation and move facts into the map's front matter: hosts, paths, what each
    application exposes and consumes, crons, deploy (the real path, CI or not), verify (how a deploy is checked), logs. Link to the documentation instead of copying it.
-   Where two documents disagree, list the conflict for the person rather than choosing.
+   Where two documents disagree, list the conflict for the person rather than choosing. If the
+   organisation already keeps an inventory (a service manifest, a server list), compare it with
+   `prama-agent eco check --against <file>`, and start the map from it with `prama-agent eco import <file>`
+   (it adds only what is missing) instead of copying it by hand.
 4. `prama-agent eco check`. Fix the errors, and leave the warnings you cannot settle as questions.
 5. Commit the map on a branch and open a pull request for the person. Never push to the default branch of
    the map.
