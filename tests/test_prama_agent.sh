@@ -2322,7 +2322,12 @@ assert_eq "eco check --against: what differs, what each side lacks" "path warn|p
             (.findings[] | select(.where=="sync" and (.what|test("not in inv.json"))) | "sync \(.level)")] | join("|")' <<< "$out")"
 assert_eq "…and writes nothing" "$before" "$(cd "$EV/map" && find . -type f | sort | md5sum)"
 printf 'services:\n  portal: {host: h2, path: /srv/portal}\n' > "$EV/inv.yaml"
-assert_contains "…YAML too" "portal: in inv.yaml, not in the map" "$(pv eco check --against "$EV/inv.yaml" 2>&1)"
+if python3 -I -c 'import yaml' 2>/dev/null || command -v yq >/dev/null 2>&1; then
+  assert_contains "…YAML too" "portal: in inv.yaml, not in the map" "$(pv eco check --against "$EV/inv.yaml" 2>&1)"
+else
+  out=$(pv eco check --against "$EV/inv.yaml" 2>&1); rc=$?
+  assert_true "…YAML without PyYAML or yq: a clear refusal, not a wrong comparison" "[ $rc -ne 0 ] && [[ \"\$out\" == *PyYAML* ]]"
+fi
 out=$(pv eco import "$EV/inv.json" --dry-run 2>&1)
 assert_true "eco import --dry-run lists what it would add and writes nothing" \
   "[[ \"\$out\" == *'apps/portal.md'* && \"\$out\" == *'hosts/h3.md'* ]] && [ ! -e '$EV/map/apps/portal.md' ]"
