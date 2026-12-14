@@ -721,6 +721,28 @@ refuses to launch an agent or a team, from the command line, the menu or another
 the host as context only. An administrator can fix it for every user with `PRAMA_LAUNCH=0` in
 `/etc/prama-agent/config.env`.
 
+### An external audit log
+
+Regulated environments must log every intervention in an external log that can only be appended to.
+`PRAMA_AUDIT_SINK` turns it on (it is off by default):
+
+```bash
+PRAMA_AUDIT_SINK="file:/var/log/prama/audit.jsonl"   # appended to, one line per event (flock)
+PRAMA_AUDIT_SINK="https://logs.example/prama"        # one POST per event (application/json)
+```
+
+Each event is one JSON line: `ts`, `event`, `host`, `user` and `prama`, plus the event's own fields:
+- `agent_started` and `agent_stopped`: `session`, `by` and `detail`;
+- `merge`: `mode` (local or pr), `repo`, `branch`, `base`, `commit`, `worker`, `by`, and `tested` or `pr`;
+- `notice_created`, `notice_acknowledged` and `notice_closed`: `notice`, and `from`, `title`, `affects`,
+  `contract` or `app`, and `map`.
+
+Values are redacted like the bus log. An event that cannot be delivered waits in
+`~/.local/state/prama-agent/audit-sink.spool.jsonl` (0600) and goes first next time, so the log keeps
+its order. `audit` warns while events wait there. The URL can carry a token: it never reaches a command
+line, and `audit` shows only its host. An administrator can fix the sink for every user in
+`/etc/prama-agent/config.env`, where it holds over users' files.
+
 ## Telegram (control from your phone)
 
 Optional. Until it is set up nothing of it is loaded or shown, and `prama-agent telegram off`

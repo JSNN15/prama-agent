@@ -742,6 +742,29 @@ Desde entonces prama se niega a lanzar un agente o un equipo, desde la línea de
 agente, y `audit` muestra el servidor como solo de contexto. Un administrador puede fijarlo para todos los
 usuarios con `PRAMA_LAUNCH=0` en `/etc/prama-agent/config.env`.
 
+### Una bitácora externa
+
+En entornos regulados, cada intervención debe quedar en una bitácora externa a la que solo se puede
+agregar. `PRAMA_AUDIT_SINK` la enciende (por defecto está apagada):
+
+```bash
+PRAMA_AUDIT_SINK="file:/var/log/prama/audit.jsonl"   # se agrega al final, una línea por evento (flock)
+PRAMA_AUDIT_SINK="https://logs.example/prama"        # un POST por evento (application/json)
+```
+
+Cada evento es una línea JSON: `ts`, `event`, `host`, `user` y `prama`, más los campos propios del evento:
+- `agent_started` y `agent_stopped`: `session`, `by` y `detail`;
+- `merge`: `mode` (local o pr), `repo`, `branch`, `base`, `commit`, `worker`, `by`, y `tested` o `pr`;
+- `notice_created`, `notice_acknowledged` y `notice_closed`: `notice`, y `from`, `title`, `affects`,
+  `contract` o `app`, y `map`.
+
+Los valores se redactan igual que en el registro del bus. Un evento que no se puede entregar espera en
+`~/.local/state/prama-agent/audit-sink.spool.jsonl` (0600) y sale primero la próxima vez, así la
+bitácora conserva su orden. `audit` advierte mientras haya eventos esperando. La URL puede llevar un
+token: nunca llega a una línea de comandos, y `audit` muestra solo su host. Un administrador puede fijar
+el destino para todos los usuarios en `/etc/prama-agent/config.env`, donde prevalece sobre los archivos
+de los usuarios.
+
 ## Telegram (control desde el celular)
 
 Opcional. Hasta que lo configures no se carga ni se muestra nada de él, y `prama-agent telegram off`

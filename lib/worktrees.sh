@@ -340,6 +340,8 @@ wt_merge() {
     [ -z "$test" ] || _wt_merge_test "$dir" "$base" "$test"
     [ -n "$test" ] || plan_merge_hook "$WT_COORD" "$WT_WB" "$(git -C "$dir" rev-parse --short "$WT_WB" 2>/dev/null)" '' ''
     bus_event merged "${PRAMA_SESSION:-operator}" "$WT_W" "$WT_WB → $base${test:+ (tested)}"
+    audit_sink merge mode local repo "$dir" branch "$WT_WB" base "$base" commit "$(git -C "$dir" rev-parse "$base" 2>/dev/null)" \
+      worker "$WT_W" by "${PRAMA_SESSION:-operator}" tested "$( [ -n "$test" ] && echo yes || echo no)"
     ok "$(_t 'Merged %s into %s.' "$WT_WB" "$base")"
     [ -z "${WT_LOCK:-}" ] || exec {WT_LOCK}>&-
     _wt_others_behind "$WT_COORD" "$WT_W"
@@ -391,6 +393,8 @@ Opened by \`prama-agent worktree merge\` (PRAMA_MERGE_MODE=pr): CI and review de
     ok "$(_t 'Pull request opened: %s' "$url")"
   fi
   bus_event merged "${PRAMA_SESSION:-operator}" "$WT_W" "$WT_WB → $base (PR $url)"
+  audit_sink merge mode pr repo "$WT_WD" branch "$WT_WB" base "$base" commit "$(git -C "$WT_WD" rev-parse "$WT_WB" 2>/dev/null)" \
+    worker "$WT_W" by "${PRAMA_SESSION:-operator}" pr "$url"
   return 0
 }
 

@@ -40,6 +40,7 @@ All of it under the person's home folder, in directories created 0700 and files 
 | `~/.local/state/prama-agent/` | Session registry; health and quota files; the message log between prama's agents (redacted, rotated at 20 MB); team plans and memory |
 | `~/.local/state/prama-agent/sessions/` | For each Claude Code session: its folder, application, state, a one-line extract of the last prompt and of the last answer (secrets redacted), and its Remote Control session id. Removed by the first `inbox` two days after the session ends |
 | `~/.config/prama-agent/` | Configuration. Files writable by others are refused |
+| `~/.local/state/prama-agent/audit-sink.spool.jsonl` | Only with `PRAMA_AUDIT_SINK`: audit events not delivered yet, sent first next time |
 | The ecosystem map | A folder the person chooses, in a git repository: application, host and notice files written by people and agents. **No secrets belong there**, and the survey does not collect them |
 
 prama stores no credentials of its own. Claude Code keeps its sign-in, and SSH and git keep theirs.
@@ -53,6 +54,7 @@ prama stores no credentials of its own. Claude Code keeps its sign-in, and SSH a
 | `api.telegram.org` | Only if the Telegram bridge is enabled |
 | SSH to the hosts in `PRAMA_HOSTS` | Only when `prama-agent inbox` runs, by the person or by an agent through `/prama:inbox`, with the person's own SSH configuration and keys. The remote side runs one read-only command, which `authorized_keys` can enforce (`restrict,command=…`) |
 | The ecosystem map's git remote | On `prama-agent eco sync` (for example from a cron line) and when someone pushes map changes |
+| The audit sink's URL | Only if `PRAMA_AUDIT_SINK` is an `https://` URL: one POST per logged event (agents started and stopped, merges, notices) |
 
 Claude Code's own traffic is Claude Code's: model requests, Remote Control, messages between the person's
 sessions. Claude Code's settings and the organisation's managed settings govern it.

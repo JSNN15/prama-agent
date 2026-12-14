@@ -180,7 +180,8 @@ full look, and everyone does every `PRAMA_WATCH_FULL` passes. A new check that d
 | `state_write <s> KEY=V…` / `state_get <s> KEY [def]` / `state_remove <s>` / `state_gc` | Session metadata |
 | `session_role <s>` | Role from state, else inferred from canonical name |
 | `queue_push <target> <text>` / `queue_pop <target>` / `queue_len <target>` / `queue_clear` | Maildir task queues, multi-consumer safe, multiline safe |
-| `bus_event <event> <from> <to> <text> [rc]` | Append JSON line to `$PRAMA_BUS_DIR/events.jsonl` |
+| `bus_event <event> <from> <to> <text> [rc]` | Append JSON line to `$PRAMA_BUS_DIR/events.jsonl` (`started`/`stopped` also go to the audit sink) |
+| `audit_sink <event> [key value]…` | One JSON line to `PRAMA_AUDIT_SINK` (`file:` or `https://`), redacted; spooled in order when it cannot be delivered; never fails the caller |
 | `json_escape <s>` | Full JSON string escaping |
 | `snapshot_procs` / `resolve_pane_agent_pid <pid>` / `get_proc_metrics <pid>` | `cpu\|MB\|etime\|comm` |
 | `get_host_telemetry` | `load1\|ram_pct\|ram_used_mb` |
