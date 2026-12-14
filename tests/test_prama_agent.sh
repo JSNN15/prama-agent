@@ -2313,7 +2313,7 @@ PRAMA_AUDIT_SINK="file:$AU" "$BIN" claude alpha --bg --name tp-aud >/dev/null 2>
 PRAMA_AUDIT_SINK="file:$AU" "$BIN" stop tp-aud >/dev/null 2>&1
 assert_eq "The audit log records an agent started and stopped" "agent_started tp-aud|agent_stopped tp-aud" \
   "$(jq -r '"\(.event) \(.session)"' "$AU" 2>/dev/null | paste -sd'|')"
-nid=$(PRAMA_AUDIT_SINK="file:$AU" pv notice new --from backend --title "audit me" --contract api:/v1/x 2>/dev/null | tail -n 1)
+nid=$(PRAMA_AUDIT_SINK="file:$AU" pv notice new --from backend --title "audit me" --contract db:main.orders 2>/dev/null | tail -n 1)
 PRAMA_AUDIT_SINK="file:$AU" pv notice ack "$nid" --app sync >/dev/null 2>&1
 PRAMA_AUDIT_SINK="file:$AU" pv notice close "$nid" >/dev/null 2>&1
 assert_eq "…and a notice created, acknowledged and closed" "notice_created backend|notice_acknowledged sync|notice_closed " \
