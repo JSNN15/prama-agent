@@ -1,16 +1,27 @@
 name: Release
 
-# Pushing a tag vX.Y.Z publishes the GitHub release, with the notes of that version taken from
-# CHANGELOG.md. The tag must match VERSION in bin/prama-agent.
+# A merge to main that changes VERSION in bin/prama-agent tags that commit vX.Y.Z and publishes the GitHub
+# release, with the notes of that version taken from CHANGELOG.md. Pushing a tag vX.Y.Z by hand does the
+# same (the tag must match VERSION). A tag created here with the workflow's token starts no other workflow,
+# so this run publishes the release itself.
 on:
   push:
+    branches: [main]
+    paths: ["bin/prama-agent"]
     tags: ["v*.*.*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
+    # A release is cut from main or from a tag, never from another branch (workflow_dispatch runs on any).
+    if: github.ref_type == 'tag' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -22,16 +33,30 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check the tag matches VERSION
+      - name: Which version, and is it new
+        id: v
         env:
-          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
         run: |
           version=$(sed -n 's/^VERSION="\(.*\)"/\1/p' bin/prama-agent)
-          [ "v$version" = "$TAG" ] || { echo "::error::tag $TAG does not match VERSION=$version"; exit 1; }
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::VERSION '$version' is not X.Y.Z"; exit 1; }
+          if [ "$REF_TYPE" = tag ]; then
+            [ "v$version" = "$REF_NAME" ] || { echo "::error::tag $REF_NAME does not match VERSION=$version"; exit 1; }
+            echo "tag=$REF_NAME" >> "$GITHUB_OUTPUT"; echo "create=0" >> "$GITHUB_OUTPUT"
+          elif gh api "repos/$REPO/git/ref/tags/v$version" >/dev/null 2>&1; then
+            echo "v$version is already tagged: nothing to release."
+            echo "tag=" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=v$version" >> "$GITHUB_OUTPUT"; echo "create=1" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Extract the release notes from CHANGELOG.md
+        if: steps.v.outputs.tag != ''
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ steps.v.outputs.tag }}
         run: |
           awk -v v="${TAG#v}" '
             /^## \[/ { if (on) exit; if (index($0, "[" v "]")) { on = 1; next } }
@@ -42,22 +67,39 @@ jobs:
       # What an installing agent downloads and checks: one tarball of the tagged tree, its checksum, and
       # GitHub's build provenance for it (gh attestation verify, docs/AGENT-INSTALL.md).
       - name: Build the release tarball and checksums
+        if: steps.v.outputs.tag != ''
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ steps.v.outputs.tag }}
         run: |
           git archive --format=tar.gz --prefix="prama-agent-$TAG/" -o "prama-agent-$TAG.tar.gz" HEAD
           sha256sum "prama-agent-$TAG.tar.gz" > SHA256SUMS
           cat SHA256SUMS
 
       - name: Attest build provenance
+        if: steps.v.outputs.tag != ''
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: prama-agent-${{ github.ref_name }}.tar.gz
+          subject-path: prama-agent-${{ steps.v.outputs.tag }}.tar.gz
 
-      - name: Publish (or update) the release
+      # Only after the notes exist and the tarball is attested: a version without its CHANGELOG section is
+      # never tagged. The tag points at the commit this run built.
+      - name: Tag the merge commit
+        if: steps.v.outputs.tag != '' && steps.v.outputs.create == '1'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ steps.v.outputs.tag }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          obj=$(gh api "repos/$REPO/git/tags" -f tag="$TAG" -f message="prama-agent $TAG" -f object="$SHA" -f type=commit --jq .sha)
+          gh api "repos/$REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$obj" >/dev/null
+          echo "Tagged $SHA as $TAG"
+
+      - name: Publish (or update) the release
+        if: steps.v.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.v.outputs.tag }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --notes-file notes.md
